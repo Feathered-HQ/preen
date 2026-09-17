@@ -180,6 +180,25 @@ const vsaFolderStructure = () => {
 		},
 	]
 
+	// Top-level `components/` holds either component folders (a mini-slice)
+	// or flat `<Name>.tsx` components. Flat components are peer leaves: they
+	// may import sibling flat components, but nothing nests under them.
+	const topLevelComponentsEntry = {
+		children: [
+			{
+				children: componentFolderChildren,
+				name: fileNamePattern.pascalCase(),
+				optional: true,
+			},
+			{
+				name: fileNamePattern.pascalCase(".tsx"),
+				optional: true,
+			},
+		],
+		name: "components",
+		optional: true,
+	}
+
 	// `client/` accepts the standard subdirs — no flat files at tier root.
 	const clientTierChildren = [
 		{ name: "lib", optional: true },
@@ -206,17 +225,7 @@ const vsaFolderStructure = () => {
 			name: "routes",
 			optional: true,
 		},
-		{
-			children: [
-				{
-					children: componentFolderChildren,
-					name: fileNamePattern.pascalCase(),
-					optional: true,
-				},
-			],
-			name: "components",
-			optional: true,
-		},
+		topLevelComponentsEntry,
 	]
 
 	return {
@@ -521,7 +530,8 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 			),
 			module: `${me}/client/hooks/*.{ts,tsx}`,
 		},
-		// Flat component (no nested folder).
+		// Flat component (no nested folder). Peer leaves may compose each
+		// other — a flat component is the UI twin of a flat lib module.
 		{
 			allowImportsFrom: allow(
 				sharedFor("components"),
@@ -530,13 +540,15 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 					`${me}/client/mutations/**`,
 					`${me}/client/queries/**`,
 					`${me}/client/hooks/**`,
+					`${me}/client/components/*.tsx`,
 				],
 				clientTypesAccess(),
 				peerClientFor("components")
 			),
 			module: `${me}/client/components/*.tsx`,
 		},
-		// Component folder root: flat permissions plus own subtree.
+		// Component folder root: flat permissions plus own subtree and the
+		// sibling flat components it composes.
 		{
 			allowImportsFrom: allow(
 				sharedFor("components"),
@@ -545,6 +557,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 					`${me}/client/mutations/**`,
 					`${me}/client/queries/**`,
 					`${me}/client/hooks/**`,
+					`${me}/client/components/*.tsx`,
 					"{selfModule}/**",
 				],
 				clientTypesAccess(),
