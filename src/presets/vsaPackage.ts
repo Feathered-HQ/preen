@@ -180,9 +180,6 @@ const vsaFolderStructure = () => {
 		},
 	]
 
-	// Top-level `components/` holds either component folders (a mini-slice)
-	// or flat `<Name>.tsx` components. Flat components are peer leaves: they
-	// may import sibling flat components, but nothing nests under them.
 	const topLevelComponentsEntry = {
 		children: [
 			{
@@ -602,6 +599,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 					`${me}/client/mutations/**`,
 					`${me}/client/queries/**`,
 					`${me}/client/hooks/**`,
+					`${me}/client/components/*.tsx`,
 				],
 				clientTypesAccess(),
 				peerClientFor("components")
