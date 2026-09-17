@@ -108,13 +108,17 @@ const vsaFolderStructure = () => {
 	// the parent component's `lib`/`hooks` or to `common`.
 	const subComponentFolderChildren = [{ name: "{folderName}.tsx" }]
 
-	// A component folder's nested `components/` dir holds PascalCase
-	// sub-component folders only — no flat files.
+	// A component folder's nested `components/` dir holds either PascalCase
+	// sub-component folders or flat `<Name>.tsx` sub-components.
 	const nestedComponentsEntry = {
 		children: [
 			{
 				children: subComponentFolderChildren,
 				name: fileNamePattern.pascalCase(),
+				optional: true,
+			},
+			{
+				name: fileNamePattern.pascalCase(".tsx"),
 				optional: true,
 			},
 		],
@@ -605,6 +609,22 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerClientFor("components")
 			),
 			module: `${me}/client/components/*/components/*/*.tsx`,
+		},
+		{
+			allowImportsFrom: allow(
+				sharedFor("components"),
+				[
+					`${me}/client/lib/**`,
+					`${me}/client/mutations/**`,
+					`${me}/client/queries/**`,
+					`${me}/client/hooks/**`,
+					`${me}/client/components/*.tsx`,
+					`${me}/client/components/*/components/*.tsx`,
+				],
+				clientTypesAccess(),
+				peerClientFor("components")
+			),
+			module: `${me}/client/components/*/components/*.tsx`,
 		},
 		// Routes: top of the tree.
 		{
