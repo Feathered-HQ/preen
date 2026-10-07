@@ -5,7 +5,7 @@ import { glob } from "tinyglobby"
 import { loadConfig } from "../config/load-config.js"
 import type { ProjectStructureConfig } from "../config/config-schema.js"
 import type { GraphSlice } from "../graph/graph-types.js"
-import { workspaceConfigSchema } from "./workspace-schema.js"
+import { workspaceConfigSchema, type WorkspaceConfig } from "./workspace-schema.js"
 
 const WORKSPACE_FILES = [
 	"preen.workspace.ts",
@@ -26,8 +26,12 @@ export type LoadedWorkspace = {
 	root: string
 	configPath: string
 	snapshotPath: string
+	config: WorkspaceConfig
 	projects: LoadedWorkspaceProject[]
 }
+
+export const hasWorkspaceConfig = (cwd: string): boolean =>
+	WORKSPACE_FILES.some((name) => fs.existsSync(path.resolve(cwd, name)))
 
 const findWorkspaceConfig = (cwd: string): string => {
 	for (const name of WORKSPACE_FILES) {
@@ -87,6 +91,7 @@ export const loadWorkspace = async (cwd: string): Promise<LoadedWorkspace> => {
 		root,
 		configPath,
 		snapshotPath: parsed.data.graph.snapshot,
+		config: parsed.data,
 		projects,
 	}
 }

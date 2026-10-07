@@ -12,6 +12,8 @@ import type { Diagnostic } from "./diagnostics/diagnostic.js"
 export type RunChecksOptions = {
 	cwd: string
 	config: ProjectStructureConfig
+	/** Only report diagnostics for these paths (absolute or cwd-relative). */
+	onlyFiles?: string[]
 }
 
 export type RunChecksResult = {
@@ -94,8 +96,20 @@ export const runChecks = async (
 		diagnostics.push(...(await checkTestPairing({ cwd, testGlobs })))
 	}
 
+	// ponytail: every checker still scans the whole package (~50ms) and the
+	// result is filtered; pass the file list into checkers if this gets slow.
+	const wanted = options.onlyFiles?.map((file) => path.resolve(cwd, file))
 	return {
-		diagnostics,
+		diagnostics:
+			wanted === undefined
+				? diagnostics
+				: diagnostics.filter((diagnostic) => {
+						const target = path.resolve(cwd, diagnostic.filePath)
+						// A diagnostic on a directory also covers files inside it.
+						return wanted.some(
+							(file) => file === target || file.startsWith(`${target}${path.sep}`),
+						)
+					}),
 		scannedFileCount: files.length,
 		durationMs: Date.now() - startTime,
 	}

@@ -78,12 +78,14 @@ Not yet published to a registry. Consume it as a git dependency:
 All commands resolve config and `tsconfig.json` from the current working directory by default.
 
 ```bash
-preen check                     # run all four checkers
+preen check [files...]          # run all checkers; report only the listed files if given
+preen check --changed           # report only files changed per git
 preen validate                  # self-consistency check on the config alone
-preen explain <file>            # show which rules apply to a given file
+preen explain <path>            # rules for a path, and whether it may exist
 preen visualize rules           # emit configured import rules as Mermaid
 preen graph                     # emit observed source dependencies as Mermaid
 preen snapshot                  # update the committed dependency snapshot
+preen docs                      # write architecture rules into AGENTS.md files
 ```
 
 Common flags:
@@ -101,6 +103,9 @@ Common flags:
 | `--after-depth <n\|all>` | outgoing dependency levels to include (default: `all`) |
 | `--behind-depth <n\|all>` | incoming dependent levels to include (default: `0`) |
 | `--format <value>` | graph output as `mermaid`, `markdown`, `json`, or `text` |
+| `--changed` | with `check`: only report files changed per git (incl. untracked) |
+| `--layout <value>` | with `docs`: `package` or `single` |
+| `--agents-file <name>` | with `docs`: agents file to write, repeatable (default `AGENTS.md`) |
 | `--help`, `-h` | help text |
 
 Exit codes:
@@ -174,6 +179,42 @@ $ preen explain src/server/foo.test.ts
 File: src/server/foo.test.ts
   ignored — matches **/*.test.{ts,tsx}
 ```
+
+### `docs` — architecture rules for coding agents
+
+Writes a marked block into `AGENTS.md`. The block explains what preen is and
+what each command does, and lists the rules. It describes commands without
+prescribing a workflow, so it can't conflict with the repo's own instructions.
+Only text between `<!-- preen:start -->` and `<!-- preen:end -->` is rewritten.
+
+```bash
+preen docs                                        # write / update
+preen docs --check                                # exit 1 if stale (CI)
+preen docs --agents-file AGENTS.md --agents-file CLAUDE.md
+```
+
+- **`--layout package`** (default in a workspace): the root block holds the
+  commands and a package index (purpose and allowed peers). Each package gets
+  its own `<package>/AGENTS.md` block, so agents only load the rules for the
+  package they are editing.
+- **`--layout single`**: the root block holds the index; all rules go to one
+  `.preen/ARCHITECTURE.md` (`--output` to move it).
+
+Workspace defaults live in `preen.workspace.ts` so `docs --check` in CI uses the
+same settings that generated the files:
+
+```ts
+defineWorkspace({
+	projects: ["common/preen.config.ts", "slices/*/preen.config.ts"],
+	description: "Feathered monorepo",
+	guidelines: ["tRPC procedures call check_user_action_permission first"],
+	docs: { layout: "package", agentsFiles: ["AGENTS.md"], command: "pnpm exec preen" },
+})
+```
+
+`command` defaults to what the lockfile implies (`pnpm exec preen`, `npx preen`, ...).
+A package's purpose comes from the `description` in its config, falling back to
+the one in `package.json`.
 
 ### `visualize rules` — visualize configured boundaries
 
@@ -415,6 +456,27 @@ bannedPatterns: [
 ```
 
 `reason` is shown in the error message.
+
+### Reasons, descriptions and guidelines
+
+Naming rules, independent-module rules and folder entries accept a `reason`
+too. It is appended to every diagnostic the rule emits and shown in
+`preen explain` and `preen docs`. The `vsaPackage()` preset ships reasons for
+all of its rules.
+
+```ts
+defineConfig({
+	description: "MCP server management",           // package purpose, shown in docs
+	guidelines: ["procedures log via server/lib/logger"], // not enforced; listed in docs
+	independentModules: [
+		{
+			module: "slices/mcp/src/client/queries/*.ts",
+			allowImportsFrom: ["slices/mcp/src/client/lib/**", "node_modules/**"],
+			reason: "queries are data leaves; compose them in hooks",
+		},
+	],
+})
+```
 
 ### Independent modules
 

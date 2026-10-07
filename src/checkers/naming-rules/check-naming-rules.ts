@@ -7,7 +7,7 @@ import type {
 	NamingTarget,
 } from "../../config/config-schema.js"
 import type { Diagnostic } from "../../diagnostics/diagnostic.js"
-import { errorDiagnostic } from "../../diagnostics/diagnostic.js"
+import { errorDiagnostic, withReason } from "../../diagnostics/diagnostic.js"
 import {
 	extractTopLevelDeclarations,
 	hasDefaultExport,
@@ -141,7 +141,7 @@ export const checkNamingRules = (
 						diagnostics.push(
 							errorDiagnostic({
 								ruleId: "naming-rules/disallowed-export-kind",
-								message: `${declaration.kind} export "${declaration.name}" is not allowed in files matching "${rule.filePattern}" (allowOnly: ${rule.allowOnly.join(", ")})`,
+								message: withReason(`${declaration.kind} export "${declaration.name}" is not allowed in files matching "${rule.filePattern}" (allowOnly: ${rule.allowOnly.join(", ")})`, rule.reason),
 								filePath,
 								range: { start: startLocation, end: endLocation },
 							}),
@@ -172,7 +172,7 @@ export const checkNamingRules = (
 					diagnostics.push(
 						errorDiagnostic({
 							ruleId,
-							message: checkResult.description,
+							message: withReason(checkResult.description, rule.reason),
 							filePath,
 							range: { start: startLocation, end: endLocation },
 						}),
@@ -189,7 +189,7 @@ export const checkNamingRules = (
 					diagnostics.push(
 						errorDiagnostic({
 							ruleId: "naming-rules/filename-mismatch",
-							message: `filename stem "${stem}" does not match any exported binding in this file (${exportedNames.join(", ")})`,
+							message: withReason(`filename stem "${stem}" does not match any exported binding in this file (${exportedNames.join(", ")}); rename the file or the export so they match`, rule.reason),
 							filePath,
 						}),
 					)
@@ -205,7 +205,7 @@ export const checkNamingRules = (
 					diagnostics.push(
 						errorDiagnostic({
 							ruleId: "naming-rules/multiple-exports",
-							message: `file exports ${distinct.size} distinct bindings (${[...distinct].join(", ")}); only one is allowed in files matching "${rule.filePattern}"`,
+							message: withReason(`file exports ${distinct.size} distinct bindings (${[...distinct].join(", ")}); only one is allowed in files matching "${rule.filePattern}"`, rule.reason),
 							filePath,
 						}),
 					)
@@ -226,7 +226,7 @@ export const checkNamingRules = (
 					diagnostics.push(
 						errorDiagnostic({
 							ruleId: "naming-rules/default-export-forbidden",
-							message: `default export is forbidden in files matching "${rule.filePattern}" — use a named export`,
+							message: withReason(`default export is forbidden in files matching "${rule.filePattern}" — use a named export`, rule.reason),
 							filePath,
 							range: { start: startLocation, end: endLocation },
 						}),

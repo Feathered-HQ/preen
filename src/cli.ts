@@ -1,6 +1,7 @@
 import path from "node:path"
 import fs from "node:fs"
 import { parseArgs } from "node:util"
+import { execFileSync } from "node:child_process"
 import kleur from "kleur"
 import {
 	explainFile,
@@ -28,7 +29,8 @@ import {
 	type ProjectedGraph,
 	type DependencyGraph,
 } from "./graph/index.js"
-import { loadWorkspace } from "./workspace/index.js"
+import { hasWorkspaceConfig, loadWorkspace } from "./workspace/index.js"
+import { detectCommand, planDocs, type DocsLayout } from "./docs/generate-docs.js"
 
 type CliFlags = {
 	cwd?: string
@@ -47,19 +49,24 @@ type CliFlags = {
 	failOn?: string
 	afterDepth?: string
 	behindDepth?: string
+	changed?: boolean
+	layout?: string
+	agentsFile?: string[]
 }
 
 const HELP_TEXT = `\
 preen — architecture linter for TypeScript monorepos
 
 Usage:
-  preen check                    run all checks against the config
+  preen check [files...]         run all checks; report only the listed files if given
+  preen check --changed          report only files changed per git (incl. untracked)
   preen validate                 self-consistency check on the config alone
-  preen explain <file>           show which rules apply to a file
+  preen explain <path>           rules for a path, and whether it may exist
   preen show                     pretty-print the resolved config as a visual guide
   preen visualize rules          print configured import rules (Mermaid)
   preen graph [diff]             print observed dependencies or a diff
   preen snapshot                 update the dependency snapshot
+  preen docs                     write architecture docs into AGENTS.md files
 
 Options:
   --cwd <path>          working directory (default: process.cwd())
@@ -76,7 +83,10 @@ Options:
   --after-depth <n|all> outgoing dependency depth (default: all)
   --behind-depth <n|all> incoming dependent depth (default: 0)
   --format <value>      mermaid, json, markdown, or text
-  --check               verify the configured snapshot without writing
+  --check               verify the snapshot or docs are current without writing
+  --changed             with check: only report files changed per git
+  --layout <value>      docs: package (one block per package) or single
+  --agents-file <name>  docs: agents file to write (repeatable, default AGENTS.md)
   --help, -h            show this help
 
 Exit codes:
@@ -128,6 +138,9 @@ const parseCliFlags = (
 			"fail-on": { type: "string" },
 			"after-depth": { type: "string" },
 			"behind-depth": { type: "string" },
+			changed: { type: "boolean", default: false },
+			layout: { type: "string" },
+			"agents-file": { type: "string", multiple: true },
 			help: { type: "boolean", short: "h", default: false },
 		},
 		allowPositionals: true,
@@ -156,6 +169,9 @@ const parseCliFlags = (
 	if (typeof values["fail-on"] === "string") flags.failOn = values["fail-on"]
 	if (typeof values["after-depth"] === "string") flags.afterDepth = values["after-depth"]
 	if (typeof values["behind-depth"] === "string") flags.behindDepth = values["behind-depth"]
+	if (values.changed === true) flags.changed = true
+	if (typeof values.layout === "string") flags.layout = values.layout
+	if (values["agents-file"] !== undefined) flags.agentsFile = values["agents-file"]
 	return { command, positional: positionals, flags }
 }
 
@@ -326,6 +342,67 @@ const renderGraphReport = (graph: ProjectedGraph, format: "markdown" | "text"): 
 	].join("\n")
 }
 
+/** Files changed vs HEAD plus untracked files, cwd-relative. */
+const changedFiles = (cwd: string): string[] => {
+	const git = (...args: string[]): string[] =>
+		execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+			.split("\n")
+			.filter(Boolean)
+	return [
+		...git("diff", "--name-only", "--relative", "HEAD"),
+		...git("ls-files", "--others", "--exclude-standard"),
+	]
+}
+
+const runDocs = async (cwd: string, flags: CliFlags): Promise<number> => {
+	const workspace = hasWorkspaceConfig(cwd) ? await loadWorkspace(cwd) : null
+	const layout = (flags.layout ?? workspace?.config.docs.layout ?? "package") as DocsLayout
+	if (layout !== "package" && layout !== "single") {
+		throw new Error(`invalid docs layout: ${layout} (expected package or single)`)
+	}
+	const projects = workspace !== null
+		? workspace.projects.map((project) => ({ root: project.slice.root, cwd: project.cwd, config: project.config }))
+		: [{ root: ".", cwd, config: (await loadConfig(cwd, flags.config)).config }]
+	const agentsFiles = flags.agentsFile ?? workspace?.config.docs.agentsFiles ?? ["AGENTS.md"]
+	for (const file of agentsFiles) {
+		if (path.basename(file) !== file) throw new Error(`--agents-file must be a filename, not a path: ${file}`)
+	}
+	const plan = planDocs({
+		root: cwd,
+		projects,
+		layout,
+		command: workspace?.config.docs.command ?? detectCommand(cwd),
+		agentsFiles,
+		output: resolveFrom(cwd, flags.output ?? ".preen/ARCHITECTURE.md"),
+		hasWorkspace: workspace !== null,
+		...(workspace?.config.description !== undefined ? { description: workspace.config.description } : {}),
+		guidelines: workspace?.config.guidelines ?? [],
+	})
+	const current = (file: string): string | null => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null)
+	const stale = [...plan].filter(([file, content]) => current(file) !== content)
+	const label = (file: string): string => path.relative(cwd, file).split(path.sep).join("/")
+	if (flags.check === true) {
+		if (stale.length === 0) {
+			process.stdout.write("Architecture docs are current.\n")
+			return 0
+		}
+		process.stdout.write(`Architecture docs are stale. Run \`preen docs\` to update:\n${stale.map(([file]) => `  ${label(file)}`).join("\n")}\n`)
+		return 1
+	}
+	for (const [file, content] of stale) {
+		if (content === null) {
+			fs.rmSync(file, { force: true })
+			process.stdout.write(`Removed ${label(file)}\n`)
+		} else {
+			fs.mkdirSync(path.dirname(file), { recursive: true })
+			fs.writeFileSync(file, content)
+			process.stdout.write(`Updated ${label(file)}\n`)
+		}
+	}
+	if (stale.length === 0) process.stdout.write("Architecture docs unchanged.\n")
+	return 0
+}
+
 export const runCli = async (argv: string[]): Promise<number> => {
 	let parsed: ReturnType<typeof parseCliFlags>
 	try {
@@ -462,6 +539,15 @@ export const runCli = async (argv: string[]): Promise<number> => {
 		}
 	}
 
+	if (command === "docs") {
+		try {
+			return await runDocs(cwd, flags)
+		} catch (error) {
+			process.stderr.write(`${(error as Error).message}\n`)
+			return 2
+		}
+	}
+
 	let loaded
 	try {
 		loaded = await loadConfig(cwd, flags.config)
@@ -471,7 +557,20 @@ export const runCli = async (argv: string[]): Promise<number> => {
 	}
 
 	if (command === "check") {
-		const result = await runChecks({ cwd, config: loaded.config })
+		let onlyFiles: string[] | undefined = positional.length > 0 ? positional : undefined
+		if (flags.changed === true) {
+			try {
+				onlyFiles = [...(onlyFiles ?? []), ...changedFiles(cwd)]
+			} catch (error) {
+				process.stderr.write(`check --changed: ${(error as Error).message}\n`)
+				return 2
+			}
+		}
+		const result = await runChecks({
+			cwd,
+			config: loaded.config,
+			...(onlyFiles !== undefined ? { onlyFiles } : {}),
+		})
 
 		if (flags.json === true) {
 			process.stdout.write(

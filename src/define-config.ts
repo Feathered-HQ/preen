@@ -1,8 +1,9 @@
 import type { ProjectStructureConfig } from "./config/config-schema.js"
 
 export type UserConfig = Partial<
-	Omit<ProjectStructureConfig, "include" | "ignorePatterns" | "namingRules" | "independentModules">
+	Omit<ProjectStructureConfig, "include" | "ignorePatterns" | "namingRules" | "independentModules" | "guidelines">
 > & {
+	guidelines?: ProjectStructureConfig["guidelines"]
 	include?: ProjectStructureConfig["include"]
 	ignorePatterns?: ProjectStructureConfig["ignorePatterns"]
 	namingRules?: ProjectStructureConfig["namingRules"]

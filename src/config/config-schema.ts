@@ -24,6 +24,8 @@ type FolderEntryInput = {
 	ruleId?: string
 	optional?: boolean
 	disallow?: boolean
+	/** Why this entry exists — shown in diagnostics and `preen docs`. */
+	reason?: string
 	children?: FolderEntryInput[]
 }
 
@@ -34,6 +36,7 @@ const folderEntrySchema: z.ZodType<FolderEntryInput> = z.lazy(() =>
 			ruleId: z.string().optional(),
 			optional: z.boolean().optional(),
 			disallow: z.boolean().optional(),
+			reason: z.string().optional(),
 			children: z.array(folderEntrySchema).optional(),
 		})
 		.refine((entry) => entry.name !== undefined || entry.ruleId !== undefined, {
@@ -94,12 +97,16 @@ const namingRuleSchema = z.object({
 	 * forbidden by the codebase convention (named exports only).
 	 */
 	forbidDefaultExport: z.boolean().optional(),
+	/** Why this rule exists — appended to diagnostics and shown in `preen docs`. */
+	reason: z.string().optional(),
 })
 
 const independentModuleSchema = z.object({
 	module: z.string(),
 	allowImportsFrom: z.array(z.string()),
 	denyImportsFrom: z.array(z.string()).optional(),
+	/** Why this boundary exists — appended to diagnostics and shown in `preen docs`. */
+	reason: z.string().optional(),
 })
 
 const bannedPatternSchema = z.object({
@@ -112,6 +119,10 @@ const graphConfigSchema = z.object({
 })
 
 export const configSchema = z.object({
+	/** Package purpose, shown in `preen docs`. */
+	description: z.string().optional(),
+	/** Conventions preen cannot check, listed in `preen docs` as not enforced. */
+	guidelines: z.array(z.string()).default([]),
 	root: z.string().default("."),
 	workspaceRoot: z.string().optional(),
 	include: z.array(z.string()).default(["src/**/*.{ts,tsx,js,jsx,mjs,cjs}"]),

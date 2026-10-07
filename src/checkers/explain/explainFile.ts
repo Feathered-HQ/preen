@@ -4,15 +4,24 @@ import picomatch from "picomatch"
 import type { ProjectStructureConfig } from "../../config/config-schema.js"
 import { findWorkspaceRoot } from "../../config/find-workspace-root.js"
 import { compileModulePattern } from "../../config/pattern/module-pattern.js"
+import { checkBannedPatterns } from "../banned-patterns/check-banned-patterns.js"
+import {
+	checkFolderPath,
+	type FolderPathVerdict,
+} from "../folder-structure/check-folder-structure.js"
 
 export type ExplainFileResult = {
 	filePath: string
 	relative: string
-	matchedNamingRules: { filePattern: string; rules: string[] }[]
+	/** Whether folder structure + banned patterns accept this path (it need not exist). */
+	placement?: FolderPathVerdict
+	banned?: string[]
+	matchedNamingRules: { filePattern: string; rules: string[]; reason?: string }[]
 	matchedModuleRules: {
 		module: string
 		allowImportsFrom: string[]
 		denyImportsFrom: string[]
+		reason?: string
 	}[]
 	ignored: boolean
 	ignoreReason?: string
@@ -67,6 +76,7 @@ export const explainFile = (
 		.map((rule) => ({
 			filePattern: rule.filePattern,
 			rules: namingRuleSummary(rule),
+			...(rule.reason !== undefined ? { reason: rule.reason } : {}),
 		}))
 
 	// Module pattern matching is workspace-relative — mirror the checker's
@@ -87,11 +97,22 @@ export const explainFile = (
 			module: rule.module,
 			allowImportsFrom: rule.allowImportsFrom,
 			denyImportsFrom: rule.denyImportsFrom ?? [],
+			...(rule.reason !== undefined ? { reason: rule.reason } : {}),
 		}))
+
+	const banned = checkBannedPatterns({
+		cwd,
+		files: [absolutePath],
+		patterns: config.bannedPatterns,
+	}).map((diagnostic) => diagnostic.message)
 
 	return {
 		filePath: absolutePath,
 		relative,
+		...(config.folderStructure !== undefined
+			? { placement: checkFolderPath(cwd, config.folderStructure, relative) }
+			: {}),
+		banned,
 		matchedNamingRules,
 		matchedModuleRules,
 		ignored: false,
@@ -113,6 +134,19 @@ export const formatExplainResult = (
 		return lines.join("\n")
 	}
 
+	const placement = result.placement
+	if (result.banned !== undefined && result.banned.length > 0) {
+		lines.push(`  ✗ may not exist: ${result.banned.join("; ")}`)
+	} else if (placement?.status === "disallowed") {
+		lines.push(`  ✗ may not exist: "${placement.at}" is not allowed by the folder structure`)
+		lines.push(`    allowed there: ${placement.allowed.join(", ") || "(nothing)"}`)
+		if (placement.reason !== undefined) lines.push(`    reason: ${placement.reason}`)
+	} else if (placement?.status === "allowed") {
+		lines.push(`  ✓ may exist: matches ${placement.matched.join(" / ")}`)
+	} else {
+		lines.push(`  ${dim("✓ may exist: no folder structure constrains this path")}`)
+	}
+
 	if (result.matchedNamingRules.length === 0) {
 		lines.push(`  ${dim("no naming rules match")}`)
 	} else {
@@ -123,6 +157,7 @@ export const formatExplainResult = (
 			for (const rule of matched.rules) {
 				lines.push(`    • ${rule}`)
 			}
+			if (matched.reason !== undefined) lines.push(`    reason: ${matched.reason}`)
 		}
 	}
 
@@ -134,6 +169,7 @@ export const formatExplainResult = (
 		lines.push(bold("Import rules:"))
 		for (const matched of result.matchedModuleRules) {
 			lines.push(`  module: ${matched.module}`)
+			if (matched.reason !== undefined) lines.push(`    reason: ${matched.reason}`)
 			lines.push(`    allowImportsFrom:`)
 			for (const item of matched.allowImportsFrom) {
 				lines.push(`      ✓ ${item}`)

@@ -32,6 +32,10 @@ export type Diagnostic = {
 	range?: DiagnosticRange
 }
 
+/** Appends a rule's configured `reason` to a diagnostic message. */
+export const withReason = (message: string, reason: string | undefined): string =>
+	reason === undefined ? message : `${message} — ${reason}`
+
 export const errorDiagnostic = (
 	properties: Omit<Diagnostic, "severity">,
 ): Diagnostic => ({

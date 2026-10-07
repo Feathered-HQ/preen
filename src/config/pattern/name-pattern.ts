@@ -68,6 +68,16 @@ export const compileNamePattern = (
 	}
 }
 
+/** Human-readable label for a folder-entry name spec (used in messages and docs). */
+export const describeNameSpec = (
+	spec: string | { case: string } | { regex: string } | undefined,
+): string => {
+	if (spec === undefined) return "(any name)"
+	if (typeof spec === "string") return spec
+	if ("case" in spec) return `<${spec.case}>`
+	return `/${spec.regex}/`
+}
+
 export const matchesNamePattern = (
 	value: string,
 	pattern: CompiledNamePattern,

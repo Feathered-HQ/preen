@@ -63,12 +63,16 @@ const renderFolderEntry = (
 	const branch = isLast ? "└─ " : "├─ "
 	const nextPrefix = prefix + (isLast ? "   " : "│  ")
 
-	const nameLabel = renderNameSpec(entry.name, useColor)
+	const nameLabel = renderNameSpec(
+		entry.name ?? (entry.ruleId !== undefined ? rules?.[entry.ruleId]?.name : undefined),
+		useColor,
+	)
 	const tags: string[] = []
 	if (entry.optional === true) tags.push(DIM("(optional)", useColor))
 	if (entry.disallow === true) tags.push(RED("(disallow)", useColor))
 	if (entry.ruleId !== undefined)
 		tags.push(DIM("via rule ", useColor) + YELLOW(entry.ruleId, useColor))
+	if (entry.reason !== undefined) tags.push(DIM(`— ${entry.reason}`, useColor))
 
 	const headline = `${prefix}${branch}${nameLabel}${tags.length > 0 ? " " + tags.join(" ") : ""}`
 	const lines: string[] = [headline]
@@ -127,7 +131,7 @@ const renderFolderEntry = (
 	return lines
 }
 
-const renderFolderStructure = (
+export const renderFolderStructure = (
 	config: ProjectStructureConfig,
 	useColor: boolean,
 ): string[] => {
@@ -187,7 +191,7 @@ const collectUsedRuleIds = (entries: FolderEntry[]): Set<string> => {
 	return out
 }
 
-const renderNamingRule = (
+export const renderNamingRule = (
 	rule: NamingRule,
 	useColor: boolean,
 ): string[] => {

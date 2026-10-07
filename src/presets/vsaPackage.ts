@@ -248,6 +248,7 @@ const vsaNamingRules = () => [
 	// Anything inside any `lib/` (tier-level OR per-component).
 	{
 		filePattern: "src/**/lib/**/*.ts",
+		reason: "one named export per file, named after the file, so imports map 1:1 to files",
 		forbidDefaultExport: true,
 		requireFilenameMatchesExport: true,
 		requireSingleExport: true,
@@ -255,6 +256,7 @@ const vsaNamingRules = () => [
 	// Client subdirs with structured content.
 	{
 		filePattern: "src/client/{mutations,queries,hooks,routes}/*.{ts,tsx}",
+		reason: "one named export per file, named after the file, so imports map 1:1 to files",
 		forbidDefaultExport: true,
 		requireFilenameMatchesExport: true,
 		requireSingleExport: true,
@@ -262,6 +264,7 @@ const vsaNamingRules = () => [
 	// Component-local hooks (inside a component folder) — same one-export shape.
 	{
 		filePattern: "src/client/components/**/hooks/*.{ts,tsx}",
+		reason: "one named export per file, named after the file, so imports map 1:1 to files",
 		forbidDefaultExport: true,
 		requireFilenameMatchesExport: true,
 		requireSingleExport: true,
@@ -269,6 +272,7 @@ const vsaNamingRules = () => [
 	// Every component file at any depth under `components/`.
 	{
 		filePattern: "src/client/components/**/*.tsx",
+		reason: "one named export per file, named after the file, so imports map 1:1 to files",
 		forbidDefaultExport: true,
 		requireFilenameMatchesExport: true,
 		requireSingleExport: true,
@@ -278,6 +282,7 @@ const vsaNamingRules = () => [
 	// one-export-per-file shape.
 	{
 		filePattern: "src/server/procedures/*.ts",
+		reason: "one named export per file, named after the file, so imports map 1:1 to files",
 		forbidDefaultExport: true,
 		requireFilenameMatchesExport: true,
 		requireSingleExport: true,
@@ -285,6 +290,7 @@ const vsaNamingRules = () => [
 	// Server routes — each file = one named HTTP handler.
 	{
 		filePattern: "src/server/routes/*.ts",
+		reason: "one named export per file, named after the file, so imports map 1:1 to files",
 		forbidDefaultExport: true,
 		requireFilenameMatchesExport: true,
 		requireSingleExport: true,
@@ -294,6 +300,7 @@ const vsaNamingRules = () => [
 	// match is enforced by `requireFilenameMatchesExport`).
 	{
 		filePattern: "src/server/router.ts",
+		reason: "each slice exports exactly one named router",
 		forbidDefaultExport: true,
 		requireFilenameMatchesExport: true,
 		requireSingleExport: true,
@@ -306,6 +313,7 @@ const vsaNamingRules = () => [
 		>,
 		enum: { case: "PascalCase" as const },
 		filePattern: "src/{client,server,shared}/types/*.ts",
+		reason: "one PascalCase type per file, named after the file",
 		forbidDefaultExport: true,
 		interface: { case: "PascalCase" as const },
 		requireFilenameMatchesExport: true,
@@ -405,6 +413,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 			),
 			denyImportsFrom: [`${me}/client/**`, `${me}/server/**`],
 			module: `${me}/shared/**`,
+			reason: "shared code runs on client and server, so it may never import client or server code",
 		},
 		// shared/lib is a leaf — only itself + shared/types + peer/shared/lib.
 		{
@@ -414,6 +423,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerSharedFor("lib")
 			),
 			module: `${me}/shared/lib/**`,
+			reason: "shared/lib is the universal floor; keep it a leaf",
 		},
 
 		// --- types/ ---
@@ -425,14 +435,17 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 		{
 			allowImportsFrom: allow(sharedTypesAccess()),
 			module: `${me}/shared/types/**`,
+			reason: "types stay dependency-free so any tier can import them",
 		},
 		{
 			allowImportsFrom: allow(serverTypesAccess()),
 			module: `${me}/server/types/**`,
+			reason: "types stay dependency-free so any tier can import them",
 		},
 		{
 			allowImportsFrom: allow(clientTypesAccess()),
 			module: `${me}/client/types/**`,
+			reason: "types stay dependency-free so any tier can import them",
 		},
 
 		// --- server/ ---
@@ -446,6 +459,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerServerFor("lib")
 			),
 			module: `${me}/server/lib/**`,
+			reason: "server/lib is a leaf: helpers, services, middleware",
 		},
 		// server/procedures: composes lib + shared/{lib,procedures} + types.
 		// No procedure→procedure imports — each procedure is independent.
@@ -457,6 +471,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerServerFor("procedures")
 			),
 			module: `${me}/server/procedures/*.ts`,
+			reason: "procedures are independent; share logic via server/lib, not other procedures",
 		},
 		// server/routes: HTTP entry points. Composes lib + procedures +
 		// shared/{lib,routes} + types. Routes may invoke procedures directly
@@ -469,6 +484,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerServerFor("routes")
 			),
 			module: `${me}/server/routes/*.ts`,
+			reason: "routes are entry points; compose procedures and lib",
 		},
 		// server/router.ts: the slice's tRPC sub-router. Composes its own
 		// procedures + lib. Stays minimal — it's pure wiring.
@@ -480,6 +496,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerServerFor("lib")
 			),
 			module: `${me}/server/router.ts`,
+			reason: "the router only wires procedures together",
 		},
 
 		// --- client/ ---
@@ -496,6 +513,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerClientFor("lib")
 			),
 			module: `${me}/client/lib/**/*.ts`,
+			reason: "client/lib is a leaf: pure helpers only",
 		},
 		{
 			allowImportsFrom: allow(
@@ -505,6 +523,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerClientFor("mutations")
 			),
 			module: `${me}/client/mutations/*.ts`,
+			reason: "mutations are data leaves; compose them in hooks",
 		},
 		{
 			allowImportsFrom: allow(
@@ -514,6 +533,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerClientFor("queries")
 			),
 			module: `${me}/client/queries/*.ts`,
+			reason: "queries are data leaves; compose them in hooks",
 		},
 
 		// COMPOSERS: hooks, components, routes.
@@ -530,6 +550,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerClientFor("hooks")
 			),
 			module: `${me}/client/hooks/*.{ts,tsx}`,
+			reason: "hooks compose queries, mutations and lib; never components",
 		},
 		// Flat component (no nested folder). Peer leaves may compose each
 		// other — a flat component is the UI twin of a flat lib module.
@@ -547,6 +568,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerClientFor("components")
 			),
 			module: `${me}/client/components/*.tsx`,
+			reason: "components sit above hooks; share UI via flat components",
 		},
 		// Component folder root: flat permissions plus own subtree and the
 		// sibling flat components it composes.
@@ -565,6 +587,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerClientFor("components")
 			),
 			module: `${me}/client/components/*/*.tsx`,
+			reason: "a component folder may use its own subtree, never another component folder",
 		},
 		// Component folder lib: only same-component lib siblings + shared/lib + types.
 		{
@@ -575,6 +598,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerSharedFor("lib")
 			),
 			module: `${me}/client/components/*/lib/**`,
+			reason: "component lib is a leaf private to its component",
 		},
 		// Component-local hooks: same downward access as global hooks, plus the
 		// component's own `lib`. May not reach the component's sub-components.
@@ -591,6 +615,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerClientFor("hooks")
 			),
 			module: `${me}/client/components/*/hooks/*.{ts,tsx}`,
+			reason: "component hooks may use the component lib, not its sub-components",
 		},
 		// Sub-component (one level deep, under the parent's `components/` dir):
 		// same access as a flat component. No `{selfModule}` — it cannot reach
@@ -609,6 +634,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerClientFor("components")
 			),
 			module: `${me}/client/components/*/components/*/*.tsx`,
+			reason: "sub-components cannot reach siblings or parent internals",
 		},
 		{
 			allowImportsFrom: allow(
@@ -625,6 +651,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerClientFor("components")
 			),
 			module: `${me}/client/components/*/components/*.tsx`,
+			reason: "sub-components cannot reach parent internals",
 		},
 		// Routes: top of the tree.
 		{
@@ -641,6 +668,7 @@ const vsaIndependentModules = (path: string, peers: string[]) => {
 				peerClientFor("routes")
 			),
 			module: `${me}/client/routes/*.tsx`,
+			reason: "routes are the top of the client tree",
 		},
 	]
 }

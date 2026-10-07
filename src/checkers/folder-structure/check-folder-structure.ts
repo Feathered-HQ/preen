@@ -4,6 +4,7 @@ import picomatch from "picomatch"
 import { matchesCase } from "../../config/case-style.js"
 import {
 	compileNamePattern,
+	describeNameSpec,
 	type NamePatternContext,
 } from "../../config/pattern/name-pattern.js"
 import type {
@@ -13,7 +14,7 @@ import type {
 	NameSpec,
 } from "../../config/config-schema.js"
 import type { Diagnostic } from "../../diagnostics/diagnostic.js"
-import { errorDiagnostic } from "../../diagnostics/diagnostic.js"
+import { errorDiagnostic, withReason } from "../../diagnostics/diagnostic.js"
 
 type EvaluatedEntry = {
 	source: FolderEntry
@@ -59,6 +60,61 @@ const matchEntryName = (
 		return new RegExp(spec.regex).test(actualName)
 	}
 	return false
+}
+
+const allowedNames = (entries: EvaluatedEntry[]): string[] =>
+	entries
+		.filter((entry) => entry.source.disallow !== true)
+		.map((entry) => describeNameSpec(entry.resolvedName))
+
+const allowedHint = (entries: EvaluatedEntry[]): string => {
+	const names = allowedNames(entries)
+	return names.length === 0 ? "nothing is allowed here" : `allowed here: ${names.join(", ")}`
+}
+
+export type FolderPathVerdict =
+	| { status: "allowed"; matched: string[] }
+	| { status: "unconstrained" }
+	| { status: "disallowed"; at: string; allowed: string[]; reason?: string }
+
+/**
+ * Would `relativePath` (cwd-relative, may not exist yet) be accepted by the
+ * folder structure? Mirrors the walk in `checkFolderStructure`.
+ */
+export const checkFolderPath = (
+	cwd: string,
+	config: FolderStructureConfig,
+	relativePath: string,
+): FolderPathVerdict => {
+	const rootRelative = path.relative(cwd, path.resolve(cwd, config.root)).split(path.sep).join("/")
+	const posix = relativePath.split(path.sep).join("/")
+	const inside = rootRelative === "" ? posix : posix.startsWith(`${rootRelative}/`) ? posix.slice(rootRelative.length + 1) : null
+	if (inside === null || inside === "") return { status: "unconstrained" }
+	const segments = inside.split("/")
+	let entries = config.structure
+	let folderName = path.basename(path.resolve(cwd, config.root))
+	const matched: string[] = []
+	for (let index = 0; index < segments.length; index += 1) {
+		const segment = segments[index]!
+		const evaluated = entries.map((entry) => resolveEntry(entry, config.rules))
+		const hit = evaluated.find((entry) =>
+			matchEntryName(segment, entry.resolvedName, { folderName, parentFolderName: folderName }),
+		)
+		const at = [rootRelative, ...segments.slice(0, index + 1)].filter(Boolean).join("/")
+		if (hit === undefined) {
+			if (index === 0 && config.allowExtraTopLevelEntries) return { status: "unconstrained" }
+			return { status: "disallowed", at, allowed: allowedNames(evaluated) }
+		}
+		if (hit.source.disallow === true) {
+			return { status: "disallowed", at, allowed: allowedNames(evaluated), ...(hit.source.reason !== undefined ? { reason: hit.source.reason } : {}) }
+		}
+		matched.push(describeNameSpec(hit.resolvedName))
+		// No `children` = the checker stops descending, so anything below is accepted.
+		if (hit.resolvedChildren === undefined) return { status: "allowed", matched }
+		if (hit.resolvedName !== undefined) folderName = segment
+		entries = hit.resolvedChildren
+	}
+	return { status: "allowed", matched }
 }
 
 const stemForCase = (name: string): string => {
@@ -145,7 +201,7 @@ export const checkFolderStructure = (
 					diagnostics.push(
 						errorDiagnostic({
 							ruleId: "folder-structure/disallowed-entry",
-							message: `unexpected ${child.isDirectory ? "directory" : "file"} "${child.name}"`,
+							message: `unexpected ${child.isDirectory ? "directory" : "file"} "${child.name}"; ${allowedHint(evaluated)}`,
 							filePath: childPath,
 						}),
 					)
@@ -157,7 +213,7 @@ export const checkFolderStructure = (
 				diagnostics.push(
 					errorDiagnostic({
 						ruleId: "folder-structure/disallowed-entry",
-						message: `entry "${child.name}" matches a disallow rule`,
+						message: withReason(`entry "${child.name}" matches a disallow rule; ${allowedHint(evaluated)}`, matched.source.reason),
 						filePath: childPath,
 					}),
 				)
@@ -197,7 +253,7 @@ export const checkFolderStructure = (
 			diagnostics.push(
 				errorDiagnostic({
 					ruleId: "folder-structure/missing-required",
-					message: `missing required entry "${expectedName}"`,
+					message: withReason(`missing required entry "${expectedName}"`, entry.source.reason),
 					filePath: path.join(directoryPath, expectedName),
 				}),
 			)

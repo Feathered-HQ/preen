@@ -8,7 +8,7 @@ import {
 	type ModuleMatch,
 } from "../../config/pattern/module-pattern.js"
 import type { Diagnostic } from "../../diagnostics/diagnostic.js"
-import { errorDiagnostic } from "../../diagnostics/diagnostic.js"
+import { errorDiagnostic, withReason } from "../../diagnostics/diagnostic.js"
 import { extractImports } from "./extract-imports.js"
 import {
 	createResolver,
@@ -125,7 +125,7 @@ export const checkIndependentModules = (
 					diagnostics.push(
 						errorDiagnostic({
 							ruleId: "independent-modules/import-explicitly-denied",
-							message: `import of "${importSite.source}" (resolved to ${resolvedRelative}) is explicitly denied for module "${rule.source.module}"`,
+							message: withReason(`import of "${importSite.source}" (resolved to ${resolvedRelative}) is explicitly denied for module "${rule.source.module}"`, rule.source.reason),
 							filePath,
 							range: { start, end },
 						}),
@@ -142,7 +142,7 @@ export const checkIndependentModules = (
 					diagnostics.push(
 						errorDiagnostic({
 							ruleId: "independent-modules/import-not-allowed",
-							message: `import of "${importSite.source}" (resolved to ${resolvedRelative}) is not in the allowlist for module "${rule.source.module}"`,
+							message: withReason(`import of "${importSite.source}" (resolved to ${resolvedRelative}) is not in the allowlist for module "${rule.source.module}"; allowed: ${rule.source.allowImportsFrom.map((pattern) => expandAllowPattern(pattern, { selfModule: module })).join(", ")}`, rule.source.reason),
 							filePath,
 							range: { start, end },
 						}),
