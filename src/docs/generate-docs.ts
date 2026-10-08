@@ -1,6 +1,9 @@
 import fs from "node:fs"
 import path from "node:path"
-import type { ProjectStructureConfig } from "../config/config-schema.js"
+import { isDeepStrictEqual } from "node:util"
+import type { NameSpec, ProjectStructureConfig } from "../config/config-schema.js"
+import { fileNamePattern } from "../dsl/fileNamePattern.js"
+import { vsaPackage } from "../presets/vsaPackage.js"
 import {
 	renderFolderStructure,
 	renderNamingRule,
@@ -110,6 +113,76 @@ const mayImport = (project: DocsProject, projects: DocsProject[]): string => {
 	return peers.length === 0 ? "—" : peers.map((peer) => peer.root).join(", ")
 }
 
+const vsaDefaults = vsaPackage({ path: "." })
+
+const vsaFolderTree = [
+	"src/",
+	"├─ shared?/ {lib?/, types?/<Name>.ts?}",
+	"├─ server?/ {lib?/, types?/<Name>.ts?, router.ts?, procedures?/<text>.ts?, routes?/<text>.ts?}",
+	"└─ client?/",
+	"   ├─ lib?/",
+	"   ├─ types?/<Name>.ts?",
+	"   ├─ mutations?/use<text>Mutation.ts?",
+	"   ├─ queries?/<text>Query.ts? (not use[A-Z]...)",
+	"   ├─ hooks?/use<text>.ts?",
+	"   ├─ routes?/<Name>Route.tsx?",
+	"   └─ components?/",
+	"      ├─ <Name>.tsx?",
+	"      └─ <Name>?/",
+	"         ├─ {folderName}.tsx",
+	"         ├─ lib?/",
+	"         ├─ hooks?/use<text>.ts?",
+	"         └─ components?/ {<Name>.tsx?, <Name>?/{folderName}.tsx}",
+]
+
+const canonicalImportRules = (rules: ProjectStructureConfig["independentModules"]): string => JSON.stringify(
+	rules.map((rule) => ({
+		module: rule.module,
+		allow: [...new Set(rule.allowImportsFrom)].sort(),
+		deny: [...new Set(rule.denyImportsFrom ?? [])].sort(),
+		reason: rule.reason ?? "",
+	})).sort((left, right) => left.module.localeCompare(right.module)),
+)
+
+const renderVsaImports = (config: ProjectStructureConfig): string[] | undefined => {
+	if (!isDeepStrictEqual(config.folderStructure, vsaDefaults.folderStructure)) return undefined
+	const shared = config.independentModules.find((rule) => rule.module.endsWith("/src/shared/**"))
+	if (shared === undefined) return undefined
+	const packagePath = shared.module.slice(0, -"/src/shared/**".length)
+	const peers = [...new Set(shared.allowImportsFrom
+		.filter((pattern) => pattern.endsWith("/src/shared/**") && pattern !== shared.module)
+		.map((pattern) => pattern.slice(0, -"/src/shared/**".length)))]
+	const expected = vsaPackage({ path: packagePath, peers }).independentModules!
+	if (canonicalImportRules(config.independentModules) !== canonicalImportRules(expected)) return undefined
+	return [
+		"**Imports** (under `src/`; arrows permit direct imports of any lower layer):",
+		"- All: npm packages, own/peer `shared/types`, and own/peer same-side `types`. Type folders import only these types and npm.",
+		"- Runtime: own/peer `shared/lib`, plus own `shared/<tier>`. Client/server peer access: same-side `lib` and matching tier only. Router's tier is `lib`; component-private lib gets no client lib access.",
+		`- Peers: ${peers.length === 0 ? "none" : peers.map(code).join(", ")}. No client/server cross-imports. Shared code imports only shared code; shared/lib is a leaf.`,
+		"",
+		"**Server:** `routes → procedures → lib`; `router.ts → procedures → lib` (never routes).",
+		"**Client:** `routes → components → hooks → queries/mutations → lib`.",
+		"- Lib may import siblings; procedures, hooks, queries and mutations cannot import own-tier siblings.",
+		"- Flat components compose each other. Component folders may use their own subtree, never another component folder. Private hooks use own lib plus client lib/queries/mutations, not global hooks or subcomponents.",
+		"- Nested component folders cannot access siblings or parent internals. Flat subcomponents may compose other flat subcomponents and top-level flat components, never parent internals.",
+		"",
+	]
+}
+
+const folderNameLabels = new Map([
+	[fileNamePattern.pascalCase().regex, "<PascalName>"],
+	[fileNamePattern.pascalCase(".ts").regex, "<PascalName>.ts"],
+	[fileNamePattern.pascalCase(".tsx").regex, "<PascalName>.tsx"],
+	[fileNamePattern.pascalCase("Route.tsx").regex, "<PascalName>Route.tsx"],
+	[fileNamePattern.endsWith(".ts").regex, "<text>.ts"],
+	[fileNamePattern.useHook().regex, "use<text>.ts"],
+	[fileNamePattern.useMutation().regex, "use<text>Mutation.ts"],
+	[fileNamePattern.nonHookQuery().regex, "<text>Query.ts (not use[A-Z]...)"],
+])
+
+const compactFolderName = (name: NameSpec | undefined): string | undefined =>
+	typeof name === "object" && "regex" in name ? folderNameLabels.get(name.regex) : undefined
+
 export const renderPackageSection = (project: DocsProject, heading: string): string[] => {
 	const { config } = project
 	const lines = [`${heading} ${project.root === "." ? "Package rules" : `${project.root}: architecture rules`}`, ""]
@@ -119,24 +192,60 @@ export const renderPackageSection = (project: DocsProject, heading: string): str
 
 	if (config.folderStructure !== undefined) {
 		lines.push("**Folder structure** (anything not shown is not allowed):", "", "```text")
-		lines.push(...renderFolderStructure(config, false).map((line) => line.replace(/^ {2}/, "")))
+		const standardFolders = isDeepStrictEqual(config.folderStructure, vsaDefaults.folderStructure)
+		const structure = standardFolders ? vsaFolderTree : renderFolderStructure(config, false, compactFolderName)
+		lines.push(...(standardFolders ? structure : structure.map((line) => line.replace(/^ {2}/, ""))))
 		lines.push("```", "")
+		if (standardFolders) {
+			lines.push("`?` = optional; `{a, b}` = allowed entries. `<Name>` = uppercase letter then letters/digits; `<text>` = nonempty text; `{folderName}` = enclosing folder. No extra entries under `src/`.", "")
+		} else if (structure.some((line) => line.includes("<PascalName>") || line.includes("<text>"))) {
+			lines.push("`<PascalName>`: uppercase letter followed by letters/digits. `<text>`: nonempty text. `{folderName}`: enclosing folder's name.", "")
+		}
 	}
 
-	if (config.independentModules.length > 0) {
-		lines.push("**Imports:** a file matched in the first column may import only what its row lists.", "")
+	const vsaImports = renderVsaImports(config)
+	if (vsaImports !== undefined) {
+		lines.push(...vsaImports)
+	} else if (config.independentModules.length > 0) {
+		const rules = config.independentModules
+		const commonImports = (members: typeof rules): string[] =>
+			[...new Set(members[0]!.allowImportsFrom)].filter((pattern) =>
+				!pattern.includes("{selfModule}") && members.every((rule) => rule.allowImportsFrom.includes(pattern)),
+			)
+		const universal = commonImports(rules)
+		const tierOf = (module: string): string | undefined => module.match(/^(.*\bsrc\/(?:client|server|shared))\//)?.[1]
+		const tiers = new Map<string, typeof rules>()
+		for (const rule of rules) {
+			const tier = tierOf(rule.module)
+			if (tier !== undefined) tiers.set(tier, [...(tiers.get(tier) ?? []), rule])
+		}
+		const tierImports = new Map([...tiers].map(([tier, members]) => [
+			tier,
+			members.length > 1 ? commonImports(members).filter((pattern) => !universal.includes(pattern)) : [],
+		]))
+		const formatImports = (patterns: string[]): string => patterns.map((pattern) => code(localize(pattern, project.root))).join(", ")
+		lines.push("**Imports:** only the applicable baselines plus the row's additions are allowed. All matching rows apply; explicit denies override allowances.", "")
+		if (universal.length > 0) lines.push(`- All listed files: ${formatImports(universal)}.`)
+		for (const [tier, patterns] of tierImports) {
+			if (patterns.length > 0) lines.push(`- Listed files under ${code(localize(`${tier}/`, project.root))}: ${formatImports(patterns)}.`)
+		}
 		lines.push(
+			"",
 			...table(
-				["files", "may import", "never", "reason"],
+				["files", "additional imports", "reason"],
 				groupRows(
-					config.independentModules.map((rule) => ({
-						key: code(localize(rule.module, project.root)),
-						rest: [
-							rule.allowImportsFrom.map((pattern) => code(localize(pattern, project.root))).join(", "),
-							(rule.denyImportsFrom ?? []).map((pattern) => code(localize(pattern, project.root))).join(", "),
-							cell(rule.reason ?? ""),
-						],
-					})),
+					rules.map((rule) => {
+						const baseline = new Set([...universal, ...(tierImports.get(tierOf(rule.module) ?? "") ?? [])])
+						const additional = formatImports(rule.allowImportsFrom.filter((pattern) => !baseline.has(pattern))) || "none"
+						const denied = rule.denyImportsFrom ?? []
+						return {
+							key: code(localize(rule.module, project.root)),
+							rest: [
+								additional + (denied.length > 0 ? `; **Never:** ${formatImports(denied)}` : ""),
+								cell(rule.reason ?? ""),
+							],
+						}
+					}),
 				),
 			),
 			"",
@@ -162,17 +271,14 @@ export const renderPackageSection = (project: DocsProject, heading: string): str
 		)
 	}
 
-	if (config.bannedPatterns.length > 0) {
-		lines.push("**Banned paths:**", "")
-		lines.push(
-			...table(
-				["pattern", "reason"],
-				config.bannedPatterns.map((entry) =>
-					typeof entry === "string" ? [code(entry), ""] : [code(entry.pattern), cell(entry.reason ?? "")],
-				),
-			),
-			"",
-		)
+	if (isDeepStrictEqual(config.bannedPatterns, vsaDefaults.bannedPatterns)) {
+		lines.push("**Banned:** `utils/`, `helpers/`; `utils`, `helpers`, `index` (no barrels), `types`, `consts`, `manager`, `common`, `shared` filenames (`.ts`/`.tsx`); `.tsx` anywhere under `lib/`.", "")
+	} else if (config.bannedPatterns.length > 0) {
+		const banned = groupRows(config.bannedPatterns.map((entry) => ({
+			key: code(typeof entry === "string" ? entry : entry.pattern),
+			rest: [typeof entry === "string" ? "" : cell(entry.reason ?? "")],
+		}))).map(([patterns, reason]) => `${patterns!.replaceAll("<br>", ", ")}${reason ? ` (${reason})` : ""}`)
+		lines.push(`**Banned paths:** ${banned.join("; ")}.`, "")
 	}
 
 	if (config.guidelines.length > 0) {

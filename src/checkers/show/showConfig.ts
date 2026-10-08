@@ -59,14 +59,13 @@ const renderFolderEntry = (
 	useColor: boolean,
 	depth: number,
 	seenRuleIds: Set<string>,
+	formatName?: (name: NameSpec | undefined) => string | undefined,
 ): string[] => {
 	const branch = isLast ? "└─ " : "├─ "
 	const nextPrefix = prefix + (isLast ? "   " : "│  ")
 
-	const nameLabel = renderNameSpec(
-		entry.name ?? (entry.ruleId !== undefined ? rules?.[entry.ruleId]?.name : undefined),
-		useColor,
-	)
+	const name = entry.name ?? (entry.ruleId !== undefined ? rules?.[entry.ruleId]?.name : undefined)
+	const nameLabel = formatName?.(name) ?? renderNameSpec(name, useColor)
 	const tags: string[] = []
 	if (entry.optional === true) tags.push(DIM("(optional)", useColor))
 	if (entry.disallow === true) tags.push(RED("(disallow)", useColor))
@@ -107,6 +106,7 @@ const renderFolderEntry = (
 					useColor,
 					depth + 1,
 					nextSeen,
+					formatName,
 				),
 			)
 		}
@@ -123,6 +123,7 @@ const renderFolderEntry = (
 					useColor,
 					depth + 1,
 					seenRuleIds,
+					formatName,
 				),
 			)
 		}
@@ -134,6 +135,7 @@ const renderFolderEntry = (
 export const renderFolderStructure = (
 	config: ProjectStructureConfig,
 	useColor: boolean,
+	formatName?: (name: NameSpec | undefined) => string | undefined,
 ): string[] => {
 	const fs = config.folderStructure
 	if (fs === undefined) {
@@ -161,6 +163,7 @@ export const renderFolderStructure = (
 					useColor,
 					0,
 					new Set(),
+					formatName,
 				),
 			)
 		}

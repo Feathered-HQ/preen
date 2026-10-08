@@ -5,7 +5,9 @@ import path from "node:path"
 import { spawnSync } from "node:child_process"
 import test from "node:test"
 import { checkFolderPath } from "../src/checkers/folder-structure/check-folder-structure.js"
-import { AGENT_COMMANDS, groupRows, upsertBlock } from "../src/docs/generate-docs.js"
+import { AGENT_COMMANDS, groupRows, renderPackageSection, upsertBlock } from "../src/docs/generate-docs.js"
+import { renderFolderStructure } from "../src/checkers/show/showConfig.js"
+import { fileNamePattern } from "../src/dsl/fileNamePattern.js"
 import { configSchema } from "../src/config/config-schema.js"
 import { vsaPackage } from "../src/presets/vsaPackage.js"
 
@@ -37,6 +39,134 @@ test("groupRows merges rows with identical non-key columns", () => {
 		]),
 		[["a<br>c", "x"], ["b", "y"]],
 	)
+})
+
+test("docs hoists exact shared allowances and preserves inline deny overrides", () => {
+	const config = configSchema.parse({
+		independentModules: [
+			{ module: "a/**", allowImportsFrom: ["node_modules/**", "shared/**", "a/**"], denyImportsFrom: ["shared/private/**"], reason: "isolated | module" },
+			{ module: "b/**", allowImportsFrom: ["shared/**", "node_modules/**", "b/**"] },
+		],
+	})
+	const doc = renderPackageSection({ root: ".", cwd: os.tmpdir(), config }, "##").join("\n")
+	assert.ok(doc.includes("- All listed files: `npm packages`, `shared/**`."))
+	assert.equal(doc.split("`shared/**`").length - 1, 1)
+	assert.ok(doc.includes("| `a/**` | `a/**`; **Never:** `shared/private/**` | isolated \\| module |"))
+	assert.ok(doc.includes("| `b/**` | `b/**` |  |"))
+	assert.ok(!doc.includes("| never |"))
+	assert.ok(doc.includes("All matching rows apply; explicit denies override allowances"))
+})
+
+test("docs does not invent allowances for empty or disjoint rules", () => {
+	const config = configSchema.parse({
+		independentModules: [
+			{ module: "src/client/a/**", allowImportsFrom: [] },
+			{ module: "src/client/b/**", allowImportsFrom: ["node_modules/**", "{selfModule}/**"] },
+			{ module: "src/server/a/**", allowImportsFrom: ["server/**"] },
+		],
+	})
+	const doc = renderPackageSection({ root: ".", cwd: os.tmpdir(), config }, "##").join("\n")
+	assert.ok(!doc.includes("- All listed files:"))
+	assert.ok(!doc.includes("- Listed files under"))
+	assert.ok(doc.includes("| `src/client/a/**` | none |"))
+	assert.ok(doc.includes("`npm packages`, `{selfModule}/**`"))
+	assert.ok(doc.includes("| `src/server/a/**` | `server/**` |"))
+})
+
+test("VSA docs replaces the import matrix with compact invariants and a layered DAG", () => {
+	const config = configSchema.parse(vsaPackage({ path: "slices/demo", peers: ["common", "common/domain"] }))
+	const doc = renderPackageSection({ root: "slices/demo", cwd: os.tmpdir(), config }, "##").join("\n")
+	const imports = doc.slice(doc.indexOf("**Imports**"), doc.indexOf("**Naming"))
+	assert.ok(imports.length < 1600, `imports should remain compact, got ${imports.length} characters`)
+	assert.ok(!imports.includes("| files |"))
+	assert.ok(imports.includes("Peers: `common`, `common/domain`"))
+	assert.ok(imports.includes("Type folders import only these types and npm"))
+	assert.ok(imports.includes("same-side `lib` and matching tier only"))
+	const hooks = config.independentModules.find((rule) => rule.module === "slices/demo/src/client/hooks/*.{ts,tsx}")!
+	assert.ok(hooks.allowImportsFrom.includes("common/src/client/hooks/**"))
+	assert.ok(!hooks.allowImportsFrom.includes("common/src/shared/hooks/**"))
+	assert.ok(imports.includes("`router.ts → procedures → lib` (never routes)"))
+	assert.ok(imports.includes("`routes → components → hooks → queries/mutations → lib`"))
+	assert.ok(imports.includes("cannot import own-tier siblings"))
+	assert.ok(imports.includes("component-private lib gets no client lib access"))
+	assert.ok(imports.includes("not global hooks or subcomponents"))
+	assert.ok(imports.includes("Nested component folders cannot access siblings or parent internals"))
+	assert.ok(imports.includes("Flat subcomponents may compose other flat subcomponents"))
+	assert.ok(doc.includes("**Banned:** `utils/`, `helpers/`"))
+	assert.ok(doc.includes("`index` (no barrels)"))
+	assert.ok(doc.includes("`.tsx` anywhere under `lib/`"))
+	const folders = doc.slice(doc.indexOf("**Folder structure"), doc.indexOf("**Imports**"))
+	assert.ok(folders.length < 900)
+	assert.ok(folders.includes("<Name>?/{folderName}.tsx"))
+	assert.ok(folders.includes("`?` = optional"))
+	assert.ok(folders.includes("not use[A-Z]..."))
+	assert.ok(!folders.includes("name matching /"))
+})
+
+test("VSA docs recognizes reordered rules and permissions, and packages without peers", () => {
+	const config = configSchema.parse(vsaPackage({ path: "." }))
+	config.independentModules.reverse()
+	for (const rule of config.independentModules) rule.allowImportsFrom.reverse()
+	const doc = renderPackageSection({ root: ".", cwd: os.tmpdir(), config }, "##").join("\n")
+	assert.ok(doc.includes("**Imports**"))
+	assert.ok(doc.includes("Peers: none"))
+	assert.ok(!doc.includes("| additional imports |"))
+})
+
+test("VSA import overrides retain exact documentation instead of an inaccurate DAG", () => {
+	for (const change of ["allow", "deny", "reason", "remove"] as const) {
+		const config = configSchema.parse(vsaPackage({ path: "slices/demo", peers: ["common"] }))
+		const router = config.independentModules.find((rule) => rule.module.endsWith("/router.ts"))!
+		if (change === "allow") router.allowImportsFrom.push("custom/runtime/**")
+		if (change === "deny") router.denyImportsFrom = ["custom/private/**"]
+		if (change === "reason") router.reason = "Custom architecture rationale"
+		if (change === "remove") config.independentModules.pop()
+		const doc = renderPackageSection({ root: "slices/demo", cwd: os.tmpdir(), config }, "##").join("\n")
+		assert.ok(doc.includes("| files | additional imports | reason |"), change)
+		assert.ok(!doc.includes("**Server:**"), change)
+		if (change === "allow") assert.ok(doc.includes("`custom/runtime/**`"))
+		if (change === "deny") assert.ok(doc.includes("**Never:** `custom/private/**`"))
+		if (change === "reason") assert.ok(doc.includes("Custom architecture rationale"))
+	}
+})
+
+test("VSA folder and banned-path overrides are not hidden by canonical summaries", () => {
+	const config = configSchema.parse(vsaPackage({ path: "slices/demo" }))
+	config.folderStructure!.structure.push({ name: "custom", optional: true })
+	config.bannedPatterns.push({ pattern: "**/custom.ts", reason: "custom restriction" })
+	const doc = renderPackageSection({ root: "slices/demo", cwd: os.tmpdir(), config }, "##").join("\n")
+	assert.ok(doc.includes("custom (optional)"))
+	assert.ok(doc.includes("| files | additional imports | reason |"))
+	assert.ok(doc.includes("`**/custom.ts` (custom restriction)"))
+	assert.ok(!doc.includes("**Banned:**"))
+})
+
+test("docs renders banned paths inline, grouping equal reasons without losing patterns", () => {
+	const config = configSchema.parse({
+		bannedPatterns: ["**/utils/**", { pattern: "**/index.*", reason: "no barrels" }, { pattern: "**/lib/**/*.tsx", reason: "UI belongs elsewhere" }, { pattern: "**/helpers/**", reason: "no barrels" }],
+	})
+	const doc = renderPackageSection({ root: ".", cwd: os.tmpdir(), config }, "##").join("\n")
+	assert.ok(doc.includes("**Banned paths:** `**/utils/**`; `**/index.*`, `**/helpers/**` (no barrels); `**/lib/**/*.tsx` (UI belongs elsewhere)."))
+	assert.ok(!doc.includes("| pattern |"))
+})
+
+test("docs uses semantic folder labels, retaining custom regexes and referenced-rule tags", () => {
+	const config = configSchema.parse({
+		folderStructure: {
+			root: "src",
+			allowExtraTopLevelEntries: false,
+			structure: [{ ruleId: "component", optional: true }, { name: { regex: "^custom[0-9]+$" }, disallow: true }],
+			rules: { component: { name: fileNamePattern.pascalCase(), children: [{ name: fileNamePattern.pascalCase(".ts"), optional: true }, { name: fileNamePattern.nonHookQuery() }] } },
+		},
+	})
+	const doc = renderPackageSection({ root: ".", cwd: os.tmpdir(), config }, "##").join("\n")
+	assert.ok(doc.includes("<PascalName> (optional) via rule component"))
+	assert.ok(doc.includes("<PascalName>.ts (optional)"))
+	assert.ok(doc.includes("<text>Query.ts (not use[A-Z]...)"))
+	assert.ok(doc.includes("name matching /^custom[0-9]+$/ (disallow)"))
+	assert.ok(doc.includes("(no extra top-level entries)"))
+	assert.ok(doc.includes("uppercase letter followed by letters/digits"))
+	assert.ok(renderFolderStructure(config, false).join("\n").includes(fileNamePattern.pascalCase(".ts").regex))
 })
 
 test("checkFolderPath judges paths that do not exist yet", () => {
