@@ -85,6 +85,7 @@ const vsaBannedPatterns = () => [
 const roleNames = {
 	components: "[A-Z][A-Za-z0-9]*",
 	routes: "[A-Z][A-Za-z0-9]*Route",
+	contexts: "[A-Z][A-Za-z0-9]*Context",
 	hooks: "(?!use[A-Za-z0-9]*(?:Query|Mutation)\\b)use[A-Z][A-Za-z0-9]*",
 	queries: "(?!use[A-Z])[a-z][A-Za-z0-9]*Query",
 	mutations: "(?:(?!use[A-Z])[a-z]|use[A-Z])[A-Za-z0-9]*Mutation",
@@ -93,18 +94,18 @@ const roleNames = {
 	constants: "[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*",
 	schemas: "[a-z][A-Za-z0-9]*Schema",
 	types: "[A-Z][A-Za-z0-9]*",
-	lib: "(?!use[A-Z])(?![a-z][A-Za-z0-9]*Schema\\b)[a-z][A-Za-z0-9]*",
+	lib: "(?:(?!use[A-Z])(?![a-z][A-Za-z0-9]*Schema\\b)[a-z][A-Za-z0-9]*|[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*)",
 }
 
 type Role = keyof typeof roleNames
 type Runtime = "client" | "server" | "shared"
 const foundation = ["constants", "schemas", "types", "lib"] as const
 const roles: Record<Runtime, readonly Role[]> = {
-	client: [...foundation, "components", "hooks", "queries", "mutations", "routes"],
+	client: [...foundation, "components", "contexts", "hooks", "queries", "mutations", "routes"],
 	server: [...foundation, "procedures", "operations", "routes"],
 	shared: foundation,
 }
-const canOwn = (role: Role) => !["constants", "schemas", "types"].includes(role)
+const canOwn = (role: Role) => !["constants", "schemas", "types", "contexts"].includes(role)
 const privateRoles = (role: Role): readonly Role[] =>
 	role === "components" ? [...foundation, "components", "hooks"] : foundation
 const extension = (runtime: Runtime, role: Role) =>
@@ -121,12 +122,6 @@ const roleFolder = (runtime: Runtime, role: Role, privatePart = false): FolderEn
 				{ name: "{folderName}." + suffix, file: true },
 				...privateRoles(role).map((member) => roleFolder(runtime, member, true)),
 			],
-		})
-	}
-	if (role === "lib" && !privatePart) {
-		children.push({
-			name: "test-support", optional: true,
-			children: [{ name: fileNamePattern.endsWith(".ts"), file: true, optional: true }],
 		})
 	}
 	return { name: role, optional: true, children }
@@ -153,8 +148,10 @@ const vsaNamingRules = (): NamingRule[] => [
 		requireSingleExport: true,
 	},
 	{ filePattern: "src/**/types/*.ts", allowOnly: ["type", "interface", "enum"] },
-	{ filePattern: "src/**/{schemas,constants}/*.ts", allowOnly: ["variable"] },
-	{ filePattern: "src/**/{lib,hooks,queries,mutations,procedures,operations}/*.ts", allowOnly: ["variable", "function"] },
+	{ filePattern: "src/**/{schemas,constants,contexts}/*.ts", allowOnly: ["variable"] },
+	{ filePattern: "src/**/lib/{[A-Z]*,*/[A-Z]*}.ts", allowOnly: ["class"] },
+	{ filePattern: "src/**/lib/{[a-z]*,*/[a-z]*}.ts", allowOnly: ["variable", "function"] },
+	{ filePattern: "src/**/{hooks,queries,mutations,procedures,operations}/{*,*/*}.ts", allowOnly: ["variable", "function"] },
 ]
 
 const dependencies: Record<Role, Role[]> = {
@@ -162,17 +159,19 @@ const dependencies: Record<Role, Role[]> = {
 	schemas: ["constants", "schemas"],
 	types: ["types"],
 	lib: [...foundation],
-	hooks: [...foundation],
+	contexts: [...foundation],
+	hooks: [...foundation, "contexts"],
 	queries: [...foundation],
 	mutations: [...foundation, "queries"],
-	components: [...foundation, "components", "hooks", "queries", "mutations"],
-	routes: [...foundation, "components", "hooks", "queries", "mutations"],
+	components: [...foundation, "components", "contexts", "hooks", "queries", "mutations"],
+	routes: [...foundation, "components", "contexts", "hooks", "queries", "mutations"],
 	operations: [...foundation],
 	procedures: [...foundation, "operations"],
 }
 
 const reasons: Record<Role, string> = {
-	constants: "constants depend only on constants",
+	constants: "constants depend on constants and type-only declarations",
+	contexts: "define React contexts here; access them from hooks or UI entries",
 	schemas: "schemas compose schemas and constants",
 	types: "types may derive declarations from type-only schema imports",
 	lib: "implementation functions cannot depend on higher roles",
@@ -230,11 +229,10 @@ const vsaIndependentModules = (path: string, peers: string[]): IndependentModule
 				denyRuntimeImports["@tanstack/react-query"] = ["use*", "QueryClient", "QueryObserver", "MutationObserver"]
 				if (role !== "hooks") denyRuntimeImports.react = ["use", "use[A-Z]*"]
 			}
-			const typeTargets: Role[] = role === "types" ? ["schemas", "constants"] : role === "schemas" ? ["types"] : []
+			const typeTargets: Role[] = role === "types" ? ["schemas", "constants"] : role === "schemas" || role === "constants" ? ["types"] : []
 			rules.push({
 				module,
 				allowImportsFrom: [...new Set([...imports, "node_modules/**"])],
-				denyImportsFrom: ["**/lib/test-support/**"],
 				...(typeTargets.length ? { allowTypeImportsFrom: [
 					...accessible(typeTargets),
 					...(owner ? typeTargets.map((target) => "{selfModule}/" + target + "/*.ts") : []),
@@ -296,7 +294,7 @@ export const vsaPackage = (options: VsaPackageOptions): UserConfig => {
 		include: ["src/**/*.{ts,tsx}"],
 		graph: { sliceId: graph?.sliceId ?? defaultSliceId },
 		independentModules: vsaIndependentModules(normalizedPath, peers),
-		privateExports: ["src/server/procedures/**", "src/server/lib/*.ts", "src/server/lib/!(test-support)/*.ts", "src/*/*/*/*/**"],
+		privateExports: ["src/server/procedures/**", "src/server/lib/*.ts", "src/server/lib/*/*.ts", "src/*/*/*/*/**"],
 		namingRules: vsaNamingRules(),
 		requireTestPairing: true,
 		tsconfig: "./tsconfig.json",

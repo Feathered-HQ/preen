@@ -44,8 +44,8 @@ export default vsaPackage({
 That single call generates:
 
 - The `src/{client,server,shared}` folder shape
-- All runtimes: `constants/`, `schemas/`, `types/` and `lib/`. Types may import schemas via type-only imports.
-- Client: routes and components execute server-state hooks. Local hooks cannot import query or mutation definitions; mutations may use query definitions for cache updates. Use `branchQuery.ts` for query options. Mutations can be options (`createBranchMutation.ts`) or hooks (`useCreateBranchMutation.ts`). Only the hook form can consume local hooks, `useMutation` and `useQueryClient`; neither form can execute queries.
+- All runtimes: `constants/`, `schemas/`, `types/` and `lib/`. Types may import schemas and constants via type-only imports. Constants may import types the same way. In `lib/`, PascalCase entries export classes; lower camel case entries export functions or variables. The same rules apply to flat and folder entries.
+- Client: declare React contexts in `contexts/<Name>Context.ts` and access them from local hooks or UI entries. Routes and components execute server-state hooks. Local hooks cannot import query or mutation definitions; mutations may use query definitions for cache updates. Use `branchQuery.ts` for query options. Mutations can be options (`createBranchMutation.ts`) or hooks (`useCreateBranchMutation.ts`). Only the hook form can consume local hooks, `useMutation` and `useQueryClient`; neither form can execute queries.
 - Server: router and routes compose procedures and operations. Expose operations instead of procedures and server lib through package exports.
 - An entry can own one level of private implementation: `procedures/createBranch/createBranch.ts` with `createBranch/lib/validateName.ts`. Components can also own private hooks and flat subcomponents. Keep entry-only implementations flat.
 - Single-export-named-after-file rules for every structured directory

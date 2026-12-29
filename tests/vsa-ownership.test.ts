@@ -83,6 +83,36 @@ test("mutation hooks can consume options and context but cannot hide queries or 
 	])
 })
 
+test("context access stays in hooks and UI; constants can use erased types only", async () => {
+	assert.deepEqual(await check({
+		"shared/types/Status.ts": 'export enum Status { Active }',
+		"shared/constants/LABELS.ts": 'import type { Status } from "../types/Status"; export const LABELS = ["active"] as const satisfies readonly string[]',
+		"shared/constants/DEFAULT_STATUS.ts": 'import { Status } from "../types/Status"; export const DEFAULT_STATUS = Status.Active',
+		"client/contexts/StatusContext.ts": 'import { createContext } from "react"; export const StatusContext = createContext(null)',
+		"client/hooks/useStatus.ts": 'import { use } from "react"; import { StatusContext } from "../contexts/StatusContext"; export function useStatus() { return use(StatusContext) }',
+		"client/components/StatusPanel.tsx": 'import "../contexts/StatusContext"',
+		"client/queries/statusQuery.ts": 'import "../contexts/StatusContext"',
+	}), ["DEFAULT_STATUS.ts:independent-modules/import-not-allowed", "statusQuery.ts:independent-modules/import-not-allowed"])
+})
+
+test("owner entries enforce the same export kinds as flat files", async () => {
+	for (const directory of ["", "owned"]) {
+		const entry = (role: string, name: string, source: string) => {
+			const base = "server/" + role + "/" + name
+			return directory ? {
+				[base + "/" + name + ".ts"]: source,
+				[base + "/lib/step.ts"]: "export function step() {}",
+			} : { [base + ".ts"]: source }
+		}
+		assert.deepEqual(await check({
+			...entry("lib", "JiraCloudApi", "export class JiraCloudApi {}"),
+			...entry("lib", "Client", "export const Client = 1"),
+			...entry("lib", "lower", "export class lower {}"),
+			...entry("operations", "save", "export type save = string"),
+		}), ["Client", "lower", "save"].map((name) => name + ".ts:naming-rules/disallowed-export-kind"))
+	}
+})
+
 test("schema-derived types allow erased imports, not runtime dependencies", async () => {
 	assert.deepEqual(await check({
 		"shared/types/Branch.ts": 'import type { branchSchema } from "../schemas/branchSchema"; export type Branch = typeof branchSchema',

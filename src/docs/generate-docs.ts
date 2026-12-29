@@ -119,9 +119,9 @@ const vsaFolderTree = [
 	"src/",
 	"├─ shared?/  foundation",
 	"├─ server?/  foundation, router.ts?, routes?, procedures?, operations?",
-	"└─ client?/  foundation, routes?, components?, hooks?, queries?, mutations?",
-	"foundation = constants?/UPPER_CASE.ts, schemas?/<name>Schema.ts, types?/<Name>.ts, lib?/<name>.ts",
-	"UI: <Name>.tsx, <Name>Route.tsx, use<Name>.ts; data: <name>Query.ts (not use[A-Z]...), <name>Mutation.ts or use<Name>Mutation.ts",
+	"└─ client?/  foundation, routes?, components?, contexts?, hooks?, queries?, mutations?",
+	"foundation = constants?/UPPER_CASE.ts, schemas?/<name>Schema.ts, types?/<Name>.ts, lib?/<name>.ts or <Class>.ts",
+	"UI: <Name>.tsx, <Name>Route.tsx, <Name>Context.ts, use<Name>.ts; data: <name>Query.ts (not use[A-Z]...), <name>Mutation.ts or use<Name>Mutation.ts",
 	"Owners: <name>.ts or <name>/{folderName}.ts + private foundation; likewise for TSX.",
 	"Components may also own flat components/ and hooks/. No recursive or entry-only owner folders.",
 ]
@@ -150,11 +150,11 @@ const renderVsaImports = (config: ProjectStructureConfig): string[] | undefined 
 	if (canonicalImportRules(config.independentModules) !== canonicalImportRules(expected)) return undefined
 	return [
 		"**Imports** (under `src/`; arrows permit direct imports of any lower layer):",
-		"- Runtimes see their own and shared foundations. Constants depend on constants; schemas compose schemas and constants. Types may derive from schemas via type-only imports.",
+		"- Runtimes see their own and shared foundations. Constants may import types via type-only imports; schemas compose schemas and constants. Types may derive from schemas via type-only imports.",
 		`- Peers: ${peers.length === 0 ? "none" : peers.map(code).join(", ")}. No client/server cross-imports. Shared code imports only shared code.`,
 		"",
 		"**Server:** `router.ts / routes → procedures → operations → lib`. Expose router and operations, not internal procedures or lib.",
-		"**Client:** `routes → components → {hooks, queries, mutations} → lib`. Mutations may use queries for cache operations. Hooks never import queries or mutations. Execute queries in UI entries. Mutation hooks may use local hooks, mutation options and useQueryClient.",
+		"**Client:** `routes → components → {hooks, queries, mutations} → lib`. Mutations may use queries for cache operations. Hooks and UI entries may read contexts. Hooks never import queries or mutations. Execute queries in UI entries. Mutation hooks may use local hooks, mutation options and useQueryClient.",
 		"- Private parts are visible only within their owner. Sibling components can compose one another; procedures, hooks, queries and mutations cannot import own-tier siblings except mutation hooks consuming definitions.",
 		"",
 	]
