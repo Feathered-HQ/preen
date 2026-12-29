@@ -37,8 +37,8 @@ test("vsa preset lets every UI tier compose sibling flat components", () => {
 		)
 		const subComponentFile = writeFile(
 			packageRoot,
-			"src/client/components/FooPanel/components/FooRow/FooRow.tsx",
-			'import { Foo } from "../../../Foo"\nexport const FooRow = () => Foo()\n',
+			"src/client/components/FooPanel/components/FooRow.tsx",
+			'import { Foo } from "../../Foo"\nexport const FooRow = () => Foo()\n',
 		)
 		const peerRowFile = writeFile(
 			packageRoot,

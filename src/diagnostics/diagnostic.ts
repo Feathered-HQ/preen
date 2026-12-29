@@ -25,6 +25,7 @@ export type Diagnostic = {
 		| "independent-modules/import-not-allowed"
 		| "independent-modules/import-explicitly-denied"
 		| "independent-modules/unresolvable-import"
+		| "package-exports/private"
 		| "config/parse-error"
 	severity: DiagnosticSeverity
 	message: string

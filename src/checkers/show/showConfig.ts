@@ -242,6 +242,10 @@ const renderIndependentModule = (
 	for (const pattern of rule.allowImportsFrom) {
 		lines.push(`    ${GREEN("✓ allow", useColor)} ${pattern}`)
 	}
+	for (const pattern of rule.allowTypeImportsFrom ?? []) lines.push("    type only: " + pattern)
+	for (const [source, names] of Object.entries(rule.denyRuntimeImports ?? {})) {
+		lines.push("    forbidden runtime imports from " + source + ": " + names.join(", "))
+	}
 	for (const pattern of rule.denyImportsFrom ?? []) {
 		lines.push(`    ${RED("✗ deny", useColor)}  ${pattern}`)
 	}

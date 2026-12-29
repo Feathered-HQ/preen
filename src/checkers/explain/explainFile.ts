@@ -3,7 +3,7 @@ import picomatch from "picomatch"
 
 import type { ProjectStructureConfig } from "../../config/config-schema.js"
 import { findWorkspaceRoot } from "../../config/find-workspace-root.js"
-import { compileModulePattern } from "../../config/pattern/module-pattern.js"
+import { compileModulePattern, expandAllowPattern } from "../../config/pattern/module-pattern.js"
 import { checkBannedPatterns } from "../banned-patterns/check-banned-patterns.js"
 import {
 	checkFolderPath,
@@ -21,8 +21,11 @@ export type ExplainFileResult = {
 		module: string
 		allowImportsFrom: string[]
 		denyImportsFrom: string[]
+		allowTypeImportsFrom?: string[]
+		denyRuntimeImports?: Record<string, string[]>
 		reason?: string
 	}[]
+	privateExport?: boolean
 	ignored: boolean
 	ignoreReason?: string
 }
@@ -93,10 +96,12 @@ export const explainFile = (
 			match: compileModulePattern(rule.module).matcher(workspaceRelative),
 		}))
 		.filter(({ match }) => match !== null)
-		.map(({ rule }) => ({
+		.map(({ rule, match }) => ({
 			module: rule.module,
-			allowImportsFrom: rule.allowImportsFrom,
-			denyImportsFrom: rule.denyImportsFrom ?? [],
+			allowImportsFrom: rule.allowImportsFrom.map((pattern) => expandAllowPattern(pattern, { selfModule: match! })),
+			denyImportsFrom: (rule.denyImportsFrom ?? []).map((pattern) => expandAllowPattern(pattern, { selfModule: match! })),
+			allowTypeImportsFrom: rule.allowTypeImportsFrom?.map((pattern) => expandAllowPattern(pattern, { selfModule: match! })),
+			denyRuntimeImports: rule.denyRuntimeImports,
 			...(rule.reason !== undefined ? { reason: rule.reason } : {}),
 		}))
 
@@ -115,6 +120,7 @@ export const explainFile = (
 		banned,
 		matchedNamingRules,
 		matchedModuleRules,
+		privateExport: config.privateExports?.some((pattern) => picomatch(pattern)(relative)),
 		ignored: false,
 	}
 }
@@ -147,6 +153,7 @@ export const formatExplainResult = (
 		lines.push(`  ${dim("✓ may exist: no folder structure constrains this path")}`)
 	}
 
+	if (result.privateExport) lines.push("  private: must not be exposed through package.json exports")
 	if (result.matchedNamingRules.length === 0) {
 		lines.push(`  ${dim("no naming rules match")}`)
 	} else {
@@ -173,6 +180,10 @@ export const formatExplainResult = (
 			lines.push(`    allowImportsFrom:`)
 			for (const item of matched.allowImportsFrom) {
 				lines.push(`      ✓ ${item}`)
+			}
+			for (const item of matched.allowTypeImportsFrom ?? []) lines.push("      + type only: " + item)
+			for (const [source, names] of Object.entries(matched.denyRuntimeImports ?? {})) {
+				lines.push("    forbidden runtime imports from " + source + ": " + names.join(", "))
 			}
 			if (matched.denyImportsFrom.length > 0) {
 				lines.push(`    denyImportsFrom:`)

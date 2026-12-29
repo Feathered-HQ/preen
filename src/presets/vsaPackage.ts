@@ -1,3 +1,4 @@
+import type { FolderEntry, FolderStructureConfig, IndependentModuleRule, NamingRule } from "../config/config-schema.js"
 import type { UserConfig } from "../define-config.js"
 import { fileNamePattern } from "../dsl/fileNamePattern.js"
 
@@ -15,16 +16,8 @@ export type VsaPackageOptions = {
 	/**
 	 * Other packages this one may import from (workspace-relative paths).
 	 *
-	 * Cross-package access is tier-matched on both sides:
-	 *   - shared/lib is universal — every tier may import peer/shared/lib
-	 *   - shared/<T> is reachable only from the same tier name:
-	 *       this/client/hooks may pull peer/shared/hooks (not peer/shared/components)
-	 *       this/server/procedures may pull peer/shared/procedures
-	 *   - Within client/server, peer access also tier-matches:
-	 *       this/client/lib    → peer/client/lib only
-	 *       this/client/hooks  → peer/client/lib + peer/client/hooks
-	 *       this/server/lib    → peer/server/lib only
-	 *       this/server/procedures → peer/server/lib + peer/server/procedures
+	 * Peer access stays on the same runtime or shared foundations. Owner
+	 * internals are private even when the owner itself is accessible.
 	 */
 	peers?: string[]
 	/**
@@ -89,588 +82,190 @@ const vsaBannedPatterns = () => [
 	},
 ]
 
-/**
- * Folder-structure config. Shape is identical across every VSA package;
- * only the structure rules below ever change.
- *
- * Notes on composition:
- *   - `subComponentFolderChildren` and `componentFolderChildren` are
- *     plain JS arrays. Sub-component declaration happens before its
- *     consumer so the reference resolves at module load.
- *   - The tier-shared shape (`tierChildren`) is reused by `server/` and
- *     `shared/` — same plain variable, no string indirection.
- */
-const vsaFolderStructure = () => {
-	// Leaf sub-component: `<Sub>/<Sub>.tsx` only. Nesting stops here — one level
-	// deep. Sub-components get no local tiers of their own because the import
-	// engine's `{selfModule}` token resolves to the *top-level* component folder,
-	// so a deeper tier could not address its own folder. Lift anything shared to
-	// the parent component's `lib`/`hooks` or to `common`.
-	const subComponentFolderChildren = [{ name: "{folderName}.tsx" }]
-
-	// A component folder's nested `components/` dir holds either PascalCase
-	// sub-component folders or flat `<Name>.tsx` sub-components.
-	const nestedComponentsEntry = {
-		children: [
-			{
-				children: subComponentFolderChildren,
-				name: fileNamePattern.pascalCase(),
-				optional: true,
-			},
-			{
-				name: fileNamePattern.pascalCase(".tsx"),
-				optional: true,
-			},
-		],
-		name: "components",
-		optional: true,
-	}
-
-	// Top-level component folder = a mini-slice: `<Name>.tsx` plus an optional
-	// local `lib/`, local `hooks/` (use*.ts), and a nested `components/` dir.
-	// Local `queries/`/`mutations/` are intentionally absent — those stay at the
-	// client tier root.
-	const componentFolderChildren = [
-		{ name: "{folderName}.tsx" },
-		{ name: "lib", optional: true },
-		{
-			children: [{ name: fileNamePattern.useHook(), optional: true }],
-			name: "hooks",
-			optional: true,
-		},
-		nestedComponentsEntry,
-	]
-
-	// `types/` is a tier-local PascalCase-only folder for type-only exports.
-	// It's structurally identical under client/, server/, and shared/.
-	// Each file = one PascalCase type/interface/enum named after the file.
-	const typesTierEntry = {
-		children: [{ name: fileNamePattern.pascalCase(".ts"), optional: true }],
-		name: "types",
-		optional: true,
-	}
-
-	// `shared/` accepts `lib/` (runtime helpers) and `types/` (type-only).
-	// No flat files at the tier root.
-	const sharedTierChildren = [{ name: "lib", optional: true }, typesTierEntry]
-
-	// `server/` accepts three structured tiers plus a single flat composition
-	// file at the tier root:
-	//
-	//   lib/         — pure helpers + stateful service classes (queues,
-	//                  pollers, workers) AND middleware (auth, rate-limiting,
-	//                  request-logging fns). Anything stateful or composable
-	//                  that isn't a procedure/route lives here.
-	//   types/       — type-only exports, PascalCase filename = export name.
-	//   procedures/  — tRPC procedures, flat: `procedures/<name>.ts`.
-	//   routes/      — HTTP route handlers for things tRPC doesn't fit
-	//                  (SSE streams, file uploads, OAuth callbacks).
-	//   router.ts    — single composition file at tier root. Each slice
-	//                  defines its tRPC sub-router here; the app's main
-	//                  router merges the per-slice routers.
-	const serverTierChildren = [
-		{ name: "router.ts", optional: true },
-		{ name: "lib", optional: true },
-		typesTierEntry,
-		{
-			children: [{ name: fileNamePattern.endsWith(".ts"), optional: true }],
-			name: "procedures",
-			optional: true,
-		},
-		{
-			children: [{ name: fileNamePattern.endsWith(".ts"), optional: true }],
-			name: "routes",
-			optional: true,
-		},
-	]
-
-	const topLevelComponentsEntry = {
-		children: [
-			{
-				children: componentFolderChildren,
-				name: fileNamePattern.pascalCase(),
-				optional: true,
-			},
-			{
-				name: fileNamePattern.pascalCase(".tsx"),
-				optional: true,
-			},
-		],
-		name: "components",
-		optional: true,
-	}
-
-	// `client/` accepts the standard subdirs — no flat files at tier root.
-	const clientTierChildren = [
-		{ name: "lib", optional: true },
-		typesTierEntry,
-		{
-			children: [{ name: fileNamePattern.useMutation(), optional: true }],
-			name: "mutations",
-			optional: true,
-		},
-		{
-			children: [{ name: fileNamePattern.nonHookQuery(), optional: true }],
-			name: "queries",
-			optional: true,
-		},
-		{
-			children: [{ name: fileNamePattern.useHook(), optional: true }],
-			name: "hooks",
-			optional: true,
-		},
-		{
-			children: [
-				{ name: fileNamePattern.pascalCase("Route.tsx"), optional: true },
-			],
-			name: "routes",
-			optional: true,
-		},
-		topLevelComponentsEntry,
-	]
-
-	return {
-		allowExtraTopLevelEntries: false,
-		root: "src",
-		structure: [
-			{ children: clientTierChildren, name: "client", optional: true },
-			{ children: serverTierChildren, name: "server", optional: true },
-			{ children: sharedTierChildren, name: "shared", optional: true },
-		],
-	}
+const roleNames = {
+	components: "[A-Z][A-Za-z0-9]*",
+	routes: "[A-Z][A-Za-z0-9]*Route",
+	hooks: "(?!use[A-Za-z0-9]*(?:Query|Mutation)\\b)use[A-Z][A-Za-z0-9]*",
+	queries: "(?!use[A-Z])[a-z][A-Za-z0-9]*Query",
+	mutations: "(?:(?!use[A-Z])[a-z]|use[A-Z])[A-Za-z0-9]*Mutation",
+	procedures: "[a-z][A-Za-z0-9]*",
+	operations: "[a-z][A-Za-z0-9]*",
+	constants: "[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*",
+	schemas: "[a-z][A-Za-z0-9]*Schema",
+	types: "[A-Z][A-Za-z0-9]*",
+	lib: "(?!use[A-Z])(?![a-z][A-Za-z0-9]*Schema\\b)[a-z][A-Za-z0-9]*",
 }
 
-/**
- * Naming rules — every file in a structured directory exports exactly one
- * binding named after the filename. Default exports are forbidden everywhere.
- */
-const vsaNamingRules = () => [
-	// Anything inside any `lib/` (tier-level OR per-component).
+type Role = keyof typeof roleNames
+type Runtime = "client" | "server" | "shared"
+const foundation = ["constants", "schemas", "types", "lib"] as const
+const roles: Record<Runtime, readonly Role[]> = {
+	client: [...foundation, "components", "hooks", "queries", "mutations", "routes"],
+	server: [...foundation, "procedures", "operations", "routes"],
+	shared: foundation,
+}
+const canOwn = (role: Role) => !["constants", "schemas", "types"].includes(role)
+const privateRoles = (role: Role): readonly Role[] =>
+	role === "components" ? [...foundation, "components", "hooks"] : foundation
+const extension = (runtime: Runtime, role: Role) =>
+	runtime === "client" && (role === "components" || role === "routes") ? "tsx" : "ts"
+const roleFolder = (runtime: Runtime, role: Role, privatePart = false): FolderEntry => {
+	const suffix = extension(runtime, role)
+	const stem = role === "routes" && runtime === "server" ? roleNames.procedures : roleNames[role]
+	const pattern = (ending: string) => fileNamePattern.raw("^" + stem + ending + "$")
+	const children: FolderEntry[] = [{ name: pattern("\\." + suffix), optional: true, file: true }]
+	if (canOwn(role) && !privatePart) {
+		children.push({
+			name: pattern(""), optional: true, owner: true,
+			children: [
+				{ name: "{folderName}." + suffix, file: true },
+				...privateRoles(role).map((member) => roleFolder(runtime, member, true)),
+			],
+		})
+	}
+	if (role === "lib" && !privatePart) {
+		children.push({
+			name: "test-support", optional: true,
+			children: [{ name: fileNamePattern.endsWith(".ts"), file: true, optional: true }],
+		})
+	}
+	return { name: role, optional: true, children }
+}
+
+const vsaFolderStructure = (): FolderStructureConfig => ({
+	allowExtraTopLevelEntries: false,
+	root: "src",
+	structure: Object.entries(roles).map(([name, members]) => ({
+		name, optional: true,
+		children: [
+			...members.map((role) => roleFolder(name as Runtime, role)),
+			...(name === "server" ? [{ name: "router.ts", optional: true, file: true }] : []),
+		],
+	})),
+})
+
+const vsaNamingRules = (): NamingRule[] => [
 	{
-		filePattern: "src/**/lib/**/*.ts",
-		reason: "one named export per file, named after the file, so imports map 1:1 to files",
+		filePattern: "src/**/*.{ts,tsx}",
+		reason: "one named export matching the filename",
 		forbidDefaultExport: true,
 		requireFilenameMatchesExport: true,
 		requireSingleExport: true,
 	},
-	// Client subdirs with structured content.
-	{
-		filePattern: "src/client/{mutations,queries,hooks,routes}/*.{ts,tsx}",
-		reason: "one named export per file, named after the file, so imports map 1:1 to files",
-		forbidDefaultExport: true,
-		requireFilenameMatchesExport: true,
-		requireSingleExport: true,
-	},
-	// Component-local hooks (inside a component folder) — same one-export shape.
-	{
-		filePattern: "src/client/components/**/hooks/*.{ts,tsx}",
-		reason: "one named export per file, named after the file, so imports map 1:1 to files",
-		forbidDefaultExport: true,
-		requireFilenameMatchesExport: true,
-		requireSingleExport: true,
-	},
-	// Every component file at any depth under `components/`.
-	{
-		filePattern: "src/client/components/**/*.tsx",
-		reason: "one named export per file, named after the file, so imports map 1:1 to files",
-		forbidDefaultExport: true,
-		requireFilenameMatchesExport: true,
-		requireSingleExport: true,
-	},
-	// Server procedures — flat. Filename pattern itself is flexible
-	// (the folder structure allows any `.ts`); the rule enforces the
-	// one-export-per-file shape.
-	{
-		filePattern: "src/server/procedures/*.ts",
-		reason: "one named export per file, named after the file, so imports map 1:1 to files",
-		forbidDefaultExport: true,
-		requireFilenameMatchesExport: true,
-		requireSingleExport: true,
-	},
-	// Server routes — each file = one named HTTP handler.
-	{
-		filePattern: "src/server/routes/*.ts",
-		reason: "one named export per file, named after the file, so imports map 1:1 to files",
-		forbidDefaultExport: true,
-		requireFilenameMatchesExport: true,
-		requireSingleExport: true,
-	},
-	// Server router — single tRPC sub-router per slice, mounted at
-	// `server/router.ts`. Must export exactly one named `router` (filename
-	// match is enforced by `requireFilenameMatchesExport`).
-	{
-		filePattern: "src/server/router.ts",
-		reason: "each slice exports exactly one named router",
-		forbidDefaultExport: true,
-		requireFilenameMatchesExport: true,
-		requireSingleExport: true,
-	},
-	// types/ folders — one PascalCase type/interface/enum per file, named
-	// after the file. Default exports forbidden.
-	{
-		allowOnly: ["type", "interface", "enum"] as Array<
-			"type" | "interface" | "enum"
-		>,
-		enum: { case: "PascalCase" as const },
-		filePattern: "src/{client,server,shared}/types/*.ts",
-		reason: "one PascalCase type per file, named after the file",
-		forbidDefaultExport: true,
-		interface: { case: "PascalCase" as const },
-		requireFilenameMatchesExport: true,
-		requireSingleExport: true,
-		type: { case: "PascalCase" as const },
-	},
+	{ filePattern: "src/**/types/*.ts", allowOnly: ["type", "interface", "enum"] },
+	{ filePattern: "src/**/{schemas,constants}/*.ts", allowOnly: ["variable"] },
+	{ filePattern: "src/**/{lib,hooks,queries,mutations,procedures,operations}/*.ts", allowOnly: ["variable", "function"] },
 ]
 
-/**
- * Independent-modules rules generated from path + peers.
- *
- * Within-package tier hierarchy:
- *   routes → components → hooks → {queries, mutations} → lib
- *
- * Cross-tier access to `shared/` is tier-matched, not free:
- *   client/<T> can reach shared/lib  AND  shared/<T>   — nothing else
- *   server/<T> can reach shared/lib  AND  shared/<T>   — nothing else
- *   shared/lib is the universal floor (everyone gets it)
- *
- * The same discipline crosses package boundaries: a peer's `shared/<T>`
- * is reachable only by a consumer at the matching tier.
- */
-const vsaIndependentModules = (path: string, peers: string[]) => {
-	const me = `${path}/src`
+const dependencies: Record<Role, Role[]> = {
+	constants: ["constants"],
+	schemas: ["constants", "schemas"],
+	types: ["types"],
+	lib: [...foundation],
+	hooks: [...foundation],
+	queries: [...foundation],
+	mutations: [...foundation, "queries"],
+	components: [...foundation, "components", "hooks", "queries", "mutations"],
+	routes: [...foundation, "components", "hooks", "queries", "mutations"],
+	operations: [...foundation],
+	procedures: [...foundation, "operations"],
+}
 
-	// shared/lib is the universal toolkit. shared/<tier> is reachable only
-	// from the matching tier — so `client/lib` may pull `shared/lib` only,
-	// `client/hooks` may pull `shared/lib + shared/hooks`, and so on.
-	const sharedFor = (tier: string): string[] =>
-		tier === "lib"
-			? [`${me}/shared/lib/**`]
-			: [`${me}/shared/lib/**`, `${me}/shared/${tier}/**`]
+const reasons: Record<Role, string> = {
+	constants: "constants depend only on constants",
+	schemas: "schemas compose schemas and constants",
+	types: "types may derive declarations from type-only schema imports",
+	lib: "implementation functions cannot depend on higher roles",
+	hooks: "hooks manage local behavior; keep server interactions in components",
+	queries: "declare query options here; execute in components",
+	mutations: "declare mutation options here; queries are available for cache updates",
+	components: "components compose UI, hooks and explicit server interactions",
+	routes: "routes compose entry points, not their private implementations",
+	operations: "public server operations depend on implementation, not procedures",
+	procedures: "procedures consume operations, never sibling procedures",
+}
 
-	const peerSharedFor = (tier: string): string[] =>
-		peers.flatMap((p) =>
-			tier === "lib"
-				? [`${p}/src/shared/lib/**`]
-				: [`${p}/src/shared/lib/**`, `${p}/src/shared/${tier}/**`]
-		)
+const entryPatterns = (root: string, runtime: Runtime, role: Role) => {
+	const suffix = extension(runtime, role)
+	const base = root + "/" + runtime + "/" + role
+	return canOwn(role) ? [base + "/{*,*/*}." + suffix] : [base + "/*." + suffix]
+}
 
-	// Peer client/server access is tier-matched too: lib only sees peer/lib,
-	// procedures see peer/lib + peer/procedures, etc. Peer `shared/lib` is the
-	// universal floor (same rule as own `shared/lib`), so it's always included.
-	const peerServerFor = (tier: string): string[] => [
-		...peerSharedFor("lib"),
-		...peers.flatMap((p) =>
-			tier === "lib"
-				? [`${p}/src/server/lib/**`]
-				: [`${p}/src/server/lib/**`, `${p}/src/server/${tier}/**`]
-		),
-	]
-	const peerClientFor = (tier: string): string[] => [
-		...peerSharedFor("lib"),
-		...peers.flatMap((p) =>
-			tier === "lib"
-				? [`${p}/src/client/lib/**`]
-				: [`${p}/src/client/lib/**`, `${p}/src/client/${tier}/**`]
-		),
-	]
-
-	// Types-access bundles. Types are pure and erased at compile time, so
-	// every tier within a side (client/server) gets to pull from its own
-	// types/ folder, shared/types/, and the corresponding peer folders.
-	// Shared tiers (and the standalone shared/types rule) get only shared/types.
-	const clientTypesAccess = (): string[] => [
-		`${me}/client/types/**`,
-		`${me}/shared/types/**`,
-		...peers.flatMap((p) => [
-			`${p}/src/client/types/**`,
-			`${p}/src/shared/types/**`,
-		]),
-	]
-	const serverTypesAccess = (): string[] => [
-		`${me}/server/types/**`,
-		`${me}/shared/types/**`,
-		...peers.flatMap((p) => [
-			`${p}/src/server/types/**`,
-			`${p}/src/shared/types/**`,
-		]),
-	]
-	const sharedTypesAccess = (): string[] => [
-		`${me}/shared/types/**`,
-		...peers.map((p) => `${p}/src/shared/types/**`),
-	]
-
-	const allow = (...lists: string[][]) => [
-		...new Set([...lists.flat(), "node_modules/**"]),
-	]
-
-	return [
-		// --- shared/ ---
-		// shared as a whole can never import from client/ or server/.
-		{
-			allowImportsFrom: allow(
-				[`${me}/shared/**`],
-				peers.map((p) => `${p}/src/shared/**`)
-			),
-			denyImportsFrom: [`${me}/client/**`, `${me}/server/**`],
-			module: `${me}/shared/**`,
-			reason: "shared code runs on client and server, so it may never import client or server code",
-		},
-		// shared/lib is a leaf — only itself + shared/types + peer/shared/lib.
-		{
-			allowImportsFrom: allow(
-				[`${me}/shared/lib/**`],
-				sharedTypesAccess(),
-				peerSharedFor("lib")
-			),
-			module: `${me}/shared/lib/**`,
-			reason: "shared/lib is the universal floor; keep it a leaf",
-		},
-
-		// --- types/ ---
-		// Pure type folders. Each types/ file may import:
-		//   1. sibling files in the same types/ folder
-		//   2. shared/types/ (own slice + peers)
-		// Nothing else — types must stay dependency-clean so they can be
-		// pulled by any tier without inviting runtime imports along.
-		{
-			allowImportsFrom: allow(sharedTypesAccess()),
-			module: `${me}/shared/types/**`,
-			reason: "types stay dependency-free so any tier can import them",
-		},
-		{
-			allowImportsFrom: allow(serverTypesAccess()),
-			module: `${me}/server/types/**`,
-			reason: "types stay dependency-free so any tier can import them",
-		},
-		{
-			allowImportsFrom: allow(clientTypesAccess()),
-			module: `${me}/client/types/**`,
-			reason: "types stay dependency-free so any tier can import them",
-		},
-
-		// --- server/ ---
-		// server/lib: pure helpers, stateful services, middleware — only
-		// lib siblings + shared/lib + types/ + peer/server/lib.
-		{
-			allowImportsFrom: allow(
-				sharedFor("lib"),
-				[`${me}/server/lib/**`],
-				serverTypesAccess(),
-				peerServerFor("lib")
-			),
-			module: `${me}/server/lib/**`,
-			reason: "server/lib is a leaf: helpers, services, middleware",
-		},
-		// server/procedures: composes lib + shared/{lib,procedures} + types.
-		// No procedure→procedure imports — each procedure is independent.
-		{
-			allowImportsFrom: allow(
-				sharedFor("procedures"),
-				[`${me}/server/lib/**`],
-				serverTypesAccess(),
-				peerServerFor("procedures")
-			),
-			module: `${me}/server/procedures/*.ts`,
-			reason: "procedures are independent; share logic via server/lib, not other procedures",
-		},
-		// server/routes: HTTP entry points. Composes lib + procedures +
-		// shared/{lib,routes} + types. Routes may invoke procedures directly
-		// when tRPC doesn't fit the transport (SSE, file streams, etc.).
-		{
-			allowImportsFrom: allow(
-				sharedFor("routes"),
-				[`${me}/server/lib/**`, `${me}/server/procedures/**`],
-				serverTypesAccess(),
-				peerServerFor("routes")
-			),
-			module: `${me}/server/routes/*.ts`,
-			reason: "routes are entry points; compose procedures and lib",
-		},
-		// server/router.ts: the slice's tRPC sub-router. Composes its own
-		// procedures + lib. Stays minimal — it's pure wiring.
-		{
-			allowImportsFrom: allow(
-				sharedFor("lib"),
-				[`${me}/server/lib/**`, `${me}/server/procedures/**`],
-				serverTypesAccess(),
-				peerServerFor("lib")
-			),
-			module: `${me}/server/router.ts`,
-			reason: "the router only wires procedures together",
-		},
-
-		// --- client/ ---
-		// (No tier-root rule: flat files at `client/` are forbidden by the
-		// folder-structure rule, so no file ever matches.)
-
-		// LEAVES: lib, queries, mutations.
-		// client/lib/*.ts: pure helpers — only shared/lib + lib siblings + types.
-		{
-			allowImportsFrom: allow(
-				sharedFor("lib"),
-				[`${me}/client/lib/**`],
-				clientTypesAccess(),
-				peerClientFor("lib")
-			),
-			module: `${me}/client/lib/**/*.ts`,
-			reason: "client/lib is a leaf: pure helpers only",
-		},
-		{
-			allowImportsFrom: allow(
-				sharedFor("mutations"),
-				[`${me}/client/lib/**`],
-				clientTypesAccess(),
-				peerClientFor("mutations")
-			),
-			module: `${me}/client/mutations/*.ts`,
-			reason: "mutations are data leaves; compose them in hooks",
-		},
-		{
-			allowImportsFrom: allow(
-				sharedFor("queries"),
-				[`${me}/client/lib/**`],
-				clientTypesAccess(),
-				peerClientFor("queries")
-			),
-			module: `${me}/client/queries/*.ts`,
-			reason: "queries are data leaves; compose them in hooks",
-		},
-
-		// COMPOSERS: hooks, components, routes.
-		// hooks: composes data leaves + lib + shared/{lib,hooks} + types.
-		{
-			allowImportsFrom: allow(
-				sharedFor("hooks"),
-				[
-					`${me}/client/lib/**`,
-					`${me}/client/queries/**`,
-					`${me}/client/mutations/**`,
-				],
-				clientTypesAccess(),
-				peerClientFor("hooks")
-			),
-			module: `${me}/client/hooks/*.{ts,tsx}`,
-			reason: "hooks compose queries, mutations and lib; never components",
-		},
-		// Flat component (no nested folder). Peer leaves may compose each
-		// other — a flat component is the UI twin of a flat lib module.
-		{
-			allowImportsFrom: allow(
-				sharedFor("components"),
-				[
-					`${me}/client/lib/**`,
-					`${me}/client/mutations/**`,
-					`${me}/client/queries/**`,
-					`${me}/client/hooks/**`,
-					`${me}/client/components/*.tsx`,
-				],
-				clientTypesAccess(),
-				peerClientFor("components")
-			),
-			module: `${me}/client/components/*.tsx`,
-			reason: "components sit above hooks; share UI via flat components",
-		},
-		// Component folder root: flat permissions plus own subtree and the
-		// sibling flat components it composes.
-		{
-			allowImportsFrom: allow(
-				sharedFor("components"),
-				[
-					`${me}/client/lib/**`,
-					`${me}/client/mutations/**`,
-					`${me}/client/queries/**`,
-					`${me}/client/hooks/**`,
-					`${me}/client/components/*.tsx`,
-					"{selfModule}/**",
-				],
-				clientTypesAccess(),
-				peerClientFor("components")
-			),
-			module: `${me}/client/components/*/*.tsx`,
-			reason: "a component folder may use its own subtree, never another component folder",
-		},
-		// Component folder lib: only same-component lib siblings + shared/lib + types.
-		{
-			allowImportsFrom: allow(
-				sharedFor("lib"),
-				["{selfModule}/lib/**"],
-				clientTypesAccess(),
-				peerSharedFor("lib")
-			),
-			module: `${me}/client/components/*/lib/**`,
-			reason: "component lib is a leaf private to its component",
-		},
-		// Component-local hooks: same downward access as global hooks, plus the
-		// component's own `lib`. May not reach the component's sub-components.
-		{
-			allowImportsFrom: allow(
-				sharedFor("hooks"),
-				[
-					`${me}/client/lib/**`,
-					`${me}/client/queries/**`,
-					`${me}/client/mutations/**`,
-					"{selfModule}/lib/**",
-				],
-				clientTypesAccess(),
-				peerClientFor("hooks")
-			),
-			module: `${me}/client/components/*/hooks/*.{ts,tsx}`,
-			reason: "component hooks may use the component lib, not its sub-components",
-		},
-		// Sub-component (one level deep, under the parent's `components/` dir):
-		// same access as a flat component. No `{selfModule}` — it cannot reach
-		// sibling sub-components or the parent's internals.
-		{
-			allowImportsFrom: allow(
-				sharedFor("components"),
-				[
-					`${me}/client/lib/**`,
-					`${me}/client/mutations/**`,
-					`${me}/client/queries/**`,
-					`${me}/client/hooks/**`,
-					`${me}/client/components/*.tsx`,
-				],
-				clientTypesAccess(),
-				peerClientFor("components")
-			),
-			module: `${me}/client/components/*/components/*/*.tsx`,
-			reason: "sub-components cannot reach siblings or parent internals",
-		},
-		{
-			allowImportsFrom: allow(
-				sharedFor("components"),
-				[
-					`${me}/client/lib/**`,
-					`${me}/client/mutations/**`,
-					`${me}/client/queries/**`,
-					`${me}/client/hooks/**`,
-					`${me}/client/components/*.tsx`,
-					`${me}/client/components/*/components/*.tsx`,
-				],
-				clientTypesAccess(),
-				peerClientFor("components")
-			),
-			module: `${me}/client/components/*/components/*.tsx`,
-			reason: "sub-components cannot reach parent internals",
-		},
-		// Routes: top of the tree.
-		{
-			allowImportsFrom: allow(
-				sharedFor("routes"),
-				[
-					`${me}/client/lib/**`,
-					`${me}/client/mutations/**`,
-					`${me}/client/queries/**`,
-					`${me}/client/hooks/**`,
-					`${me}/client/components/**`,
-				],
-				clientTypesAccess(),
-				peerClientFor("routes")
-			),
-			module: `${me}/client/routes/*.tsx`,
-			reason: "routes are the top of the client tree",
-		},
-	]
+const vsaIndependentModules = (path: string, peers: string[]): IndependentModuleRule[] => {
+	const me = path === "." ? "src" : path + "/src"
+	const peerRoots = peers.map((peer) => peer + "/src")
+	const rules: IndependentModuleRule[] = []
+	for (const runtime of Object.keys(roles) as Runtime[]) {
+		const root = me + "/" + runtime
+		const runtimes: Runtime[] = runtime === "shared" ? [runtime] : [runtime, "shared"]
+		const add = (module: string, role: Role, owner?: Role, variant?: "definition" | "hook") => {
+			const isEntry = owner !== undefined && (variant !== undefined || module === root + "/" + owner + "/*/*." + extension(runtime, owner))
+			const allowed: Role[] = role === "routes" && runtime === "server"
+				? [...foundation, "operations", "procedures"] : dependencies[role]
+			const accessible = (targets: Role[]) => [me, ...peerRoots].flatMap((source) =>
+				runtimes.flatMap((side) => targets
+					.filter((target) => roles[side].includes(target))
+					.filter((target) => source === me || !canOwn(target) || target === "lib" || target === role)
+					.flatMap((target) => entryPatterns(source, side, target))),
+			)
+			const imports = accessible(allowed)
+			if (variant === "hook") {
+				imports.push(...entryPatterns(me, runtime, "hooks"))
+				imports.push(root + "/mutations/!(use[A-Z]*).ts", root + "/mutations/*/!(use[A-Z]*).ts")
+			}
+			if (role === "hooks") imports.push(...peerRoots.flatMap((source) => entryPatterns(source, runtime, "hooks")))
+			if (owner) {
+				if (isEntry) imports.push("{selfModule}/**")
+				else {
+					for (const target of allowed) {
+						if (!privateRoles(owner).includes(target)) continue
+						imports.push("{selfModule}/" + target + "/*." + extension(runtime, target))
+					}
+				}
+			}
+			const denyRuntimeImports: Record<string, string[]> = {}
+			if (variant === "hook") {
+				denyRuntimeImports["@tanstack/react-query"] = ["use!(Mutation|QueryClient)", "QueryClient", "QueryObserver", "MutationObserver"]
+			} else if (runtime !== "client" || (role !== "components" && role !== "routes")) {
+				denyRuntimeImports["@tanstack/react-query"] = ["use*", "QueryClient", "QueryObserver", "MutationObserver"]
+				if (role !== "hooks") denyRuntimeImports.react = ["use", "use[A-Z]*"]
+			}
+			const typeTargets: Role[] = role === "types" ? ["schemas", "constants"] : role === "schemas" ? ["types"] : []
+			rules.push({
+				module,
+				allowImportsFrom: [...new Set([...imports, "node_modules/**"])],
+				denyImportsFrom: ["**/lib/test-support/**"],
+				...(typeTargets.length ? { allowTypeImportsFrom: [
+					...accessible(typeTargets),
+					...(owner ? typeTargets.map((target) => "{selfModule}/" + target + "/*.ts") : []),
+				] } : {}),
+				...(Object.keys(denyRuntimeImports).length ? { denyRuntimeImports } : {}),
+				reason: variant === "hook"
+					? "mutation hooks may use local hooks, mutation options and useQueryClient, but cannot execute queries"
+					: (owner && !isEntry ? "private to its owner; " : "") + reasons[role],
+			})
+		}
+		for (const role of roles[runtime]) {
+			const base = root + "/" + role
+			const suffix = extension(runtime, role)
+			if (role === "mutations") {
+				for (const owner of [undefined, role]) {
+					const prefix = owner ? base + "/*/" : base + "/"
+					add(prefix + "use[A-Z]*.ts", role, owner, "hook")
+					add(prefix + "!(use[A-Z]*).ts", role, owner, "definition")
+				}
+			} else {
+				add(base + "/*." + suffix, role)
+				if (!canOwn(role)) continue
+				add(base + "/*/*." + suffix, role, role)
+			}
+			for (const member of privateRoles(role)) {
+				add(base + "/*/" + member + "/*." + extension(runtime, member), member, role)
+			}
+		}
+		if (runtime === "server") add(root + "/router.ts", "routes")
+	}
+	return rules
 }
 
 const STANDARD_IGNORES = [
@@ -681,23 +276,6 @@ const STANDARD_IGNORES = [
 	"**/*.gen.ts",
 ]
 
-/**
- * Generates a complete preen config for a VSA package.
- *
- * Encodes every convention agreed for the codebase:
- *   • client / server / shared tiers under `src/`
- *   • standard client subdirs (lib, mutations, queries, hooks, components,
- *     routes) with their filename patterns
- *   • component folders only (no flat `components/<Name>.tsx`): each is a
- *     mini-slice — `<Name>.tsx` + optional local `lib/`, local `hooks/`, and a
- *     nested `components/` dir (one level of leaf sub-components). Local
- *     `queries/`/`mutations/` are not allowed — those stay at the client root.
- *   • hierarchy: routes → components → hooks → {queries, mutations} → lib → shared
- *   • cross-package access via the standard tier-matching rule
- *   • single-export-named-after-file in every structured directory
- *   • banned legacy filenames + barrel ban
- *   • test files ignored
- */
 export const vsaPackage = (options: VsaPackageOptions): UserConfig => {
 	const {
 		path,
@@ -717,7 +295,8 @@ export const vsaPackage = (options: VsaPackageOptions): UserConfig => {
 		ignorePatterns: [...STANDARD_IGNORES, ...extraIgnorePatterns],
 		include: ["src/**/*.{ts,tsx}"],
 		graph: { sliceId: graph?.sliceId ?? defaultSliceId },
-		independentModules: vsaIndependentModules(path, peers),
+		independentModules: vsaIndependentModules(normalizedPath, peers),
+		privateExports: ["src/server/procedures/**", "src/server/lib/*.ts", "src/server/lib/!(test-support)/*.ts", "src/*/*/*/*/**"],
 		namingRules: vsaNamingRules(),
 		requireTestPairing: true,
 		tsconfig: "./tsconfig.json",

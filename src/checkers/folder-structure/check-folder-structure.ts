@@ -110,7 +110,12 @@ export const checkFolderPath = (
 		}
 		matched.push(describeNameSpec(hit.resolvedName))
 		// No `children` = the checker stops descending, so anything below is accepted.
-		if (hit.resolvedChildren === undefined) return { status: "allowed", matched }
+		if (hit.resolvedChildren === undefined) {
+			if (index < segments.length - 1 && hit.source.file) {
+				return { status: "disallowed", at, allowed: [], reason: "a source file cannot contain children" }
+			}
+			return { status: "allowed", matched }
+		}
 		if (hit.resolvedName !== undefined) folderName = segment
 		entries = hit.resolvedChildren
 	}
@@ -209,7 +214,26 @@ export const checkFolderStructure = (
 				continue
 			}
 
-			if (matched.source.disallow === true) {
+			if (matched.source.owner && child.isDirectory) {
+				const entry = matched.resolvedChildren?.find((part) => part.file && !part.optional)?.name
+				const flatName = typeof entry === "string" ? entry.replace("{folderName}", child.name) : undefined
+				const conflicts = dirEntries.some((item) => item.name === flatName)
+				const hasPrivateParts = readDirectory(childPath).some((item) =>
+					item.isDirectory && readDirectory(path.join(childPath, item.name)).some((part) =>
+						!part.isDirectory && !isIgnored(path.join(relative, item.name, part.name), ignoreMatchers),
+					),
+				)
+				if (conflicts || !hasPrivateParts) {
+					diagnostics.push(errorDiagnostic({
+						ruleId: "folder-structure/disallowed-entry",
+						filePath: childPath,
+						message: conflicts
+							? "owner folder conflicts with flat entry " + flatName
+							: "keep the entry flat until it owns private implementation files",
+					}))
+				}
+			}
+			if (matched.source.disallow === true || (matched.resolvedChildren !== undefined && !child.isDirectory) || (child.isDirectory && matched.source.file)) {
 				diagnostics.push(
 					errorDiagnostic({
 						ruleId: "folder-structure/disallowed-entry",

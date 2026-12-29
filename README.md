@@ -44,9 +44,10 @@ export default vsaPackage({
 That single call generates:
 
 - The `src/{client,server,shared}` folder shape
-- The standard client subdirs (`lib/`, `mutations/`, `queries/`, `hooks/`, `routes/`, `components/`) with their filename patterns
-- Component folders + sub-components (`Drawer/Drawer.tsx`, optional `Drawer/lib/`, one level of sub-component folders)
-- The dependency hierarchy (`routes → components → hooks → {queries,mutations} → lib → shared`)
+- All runtimes: `constants/`, `schemas/`, `types/` and `lib/`. Types may import schemas via type-only imports.
+- Client: routes and components execute server-state hooks. Local hooks cannot import query or mutation definitions; mutations may use query definitions for cache updates. Use `branchQuery.ts` for query options. Mutations can be options (`createBranchMutation.ts`) or hooks (`useCreateBranchMutation.ts`). Only the hook form can consume local hooks, `useMutation` and `useQueryClient`; neither form can execute queries.
+- Server: router and routes compose procedures and operations. Expose operations instead of procedures and server lib through package exports.
+- An entry can own one level of private implementation: `procedures/createBranch/createBranch.ts` with `createBranch/lib/validateName.ts`. Components can also own private hooks and flat subcomponents. Keep entry-only implementations flat.
 - Single-export-named-after-file rules for every structured directory
 - Cross-package access rules (peer's `shared/` is universal, peer's `server/` is server-only, peer's `client/` is restricted per tier)
 - Banned filenames (`utils.ts`, `helpers.ts`, `index.tsx`, etc.) and barrel ban
@@ -472,7 +473,7 @@ defineConfig({
 		{
 			module: "slices/mcp/src/client/queries/*.ts",
 			allowImportsFrom: ["slices/mcp/src/client/lib/**", "node_modules/**"],
-			reason: "queries are data leaves; compose them in hooks",
+			reason: "queries are data leaves; execute them in components",
 		},
 	],
 })

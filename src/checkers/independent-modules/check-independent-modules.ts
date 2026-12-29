@@ -91,6 +91,18 @@ export const checkIndependentModules = (
 		const imports = extractImports(parsed.program)
 
 		for (const importSite of imports) {
+			for (const { rule } of matches) {
+				const banned = rule.source.denyRuntimeImports?.[importSite.source]
+				const denied = banned && importSite.runtimeNames.find((name) =>
+					name === "*" || banned.some((pattern) => matchAllowPattern(name, pattern)),
+				)
+				if (denied) diagnostics.push(errorDiagnostic({
+					ruleId: "independent-modules/import-explicitly-denied",
+					message: withReason(`runtime import of "${denied}" from "${importSite.source}" is forbidden here`, rule.source.reason),
+					filePath,
+					range: { start: offsetToLocation(parsed.sourceText, importSite.start), end: offsetToLocation(parsed.sourceText, importSite.end) },
+				}))
+			}
 			const resolved = resolver.resolve(filePath, importSite.source)
 			if ("external" in resolved) continue
 			if ("error" in resolved) {
@@ -132,7 +144,10 @@ export const checkIndependentModules = (
 					)
 					continue
 				}
-				const allowed = rule.source.allowImportsFrom.some((pattern) => {
+				const permitted = importSite.kind === "type"
+					? [...rule.source.allowImportsFrom, ...(rule.source.allowTypeImportsFrom ?? [])]
+					: rule.source.allowImportsFrom
+				const allowed = permitted.some((pattern) => {
 					const expanded = expandAllowPattern(pattern, { selfModule: module })
 					return matchAllowPattern(resolvedRelative, expanded)
 				})
@@ -142,7 +157,7 @@ export const checkIndependentModules = (
 					diagnostics.push(
 						errorDiagnostic({
 							ruleId: "independent-modules/import-not-allowed",
-							message: withReason(`import of "${importSite.source}" (resolved to ${resolvedRelative}) is not in the allowlist for module "${rule.source.module}"; allowed: ${rule.source.allowImportsFrom.map((pattern) => expandAllowPattern(pattern, { selfModule: module })).join(", ")}`, rule.source.reason),
+							message: withReason(`import of "${importSite.source}" (resolved to ${resolvedRelative}) is not in the allowlist for module "${rule.source.module}"; allowed: ${permitted.map((pattern) => expandAllowPattern(pattern, { selfModule: module })).join(", ")}`, rule.source.reason),
 							filePath,
 							range: { start, end },
 						}),

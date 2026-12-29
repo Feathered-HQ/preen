@@ -23,6 +23,8 @@ type FolderEntryInput = {
 	name?: z.infer<typeof nameSpecSchema>
 	ruleId?: string
 	optional?: boolean
+	owner?: boolean
+	file?: boolean
 	disallow?: boolean
 	/** Why this entry exists — shown in diagnostics and `preen docs`. */
 	reason?: string
@@ -35,6 +37,8 @@ const folderEntrySchema: z.ZodType<FolderEntryInput> = z.lazy(() =>
 			name: nameSpecSchema.optional(),
 			ruleId: z.string().optional(),
 			optional: z.boolean().optional(),
+			owner: z.boolean().optional(),
+			file: z.boolean().optional(),
 			disallow: z.boolean().optional(),
 			reason: z.string().optional(),
 			children: z.array(folderEntrySchema).optional(),
@@ -104,6 +108,8 @@ const namingRuleSchema = z.object({
 const independentModuleSchema = z.object({
 	module: z.string(),
 	allowImportsFrom: z.array(z.string()),
+	allowTypeImportsFrom: z.array(z.string()).optional(),
+	denyRuntimeImports: z.record(z.string(), z.array(z.string())).optional(),
 	denyImportsFrom: z.array(z.string()).optional(),
 	/** Why this boundary exists — appended to diagnostics and shown in `preen docs`. */
 	reason: z.string().optional(),
@@ -147,6 +153,7 @@ export const configSchema = z.object({
 	 * directory). Catches orphan tests left behind by refactors.
 	 */
 	requireTestPairing: z.boolean().default(false),
+	privateExports: z.array(z.string()).optional(),
 })
 
 export type ProjectStructureConfig = z.infer<typeof configSchema>

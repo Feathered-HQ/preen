@@ -117,22 +117,13 @@ const vsaDefaults = vsaPackage({ path: "." })
 
 const vsaFolderTree = [
 	"src/",
-	"├─ shared?/ {lib?/, types?/<Name>.ts?}",
-	"├─ server?/ {lib?/, types?/<Name>.ts?, router.ts?, procedures?/<text>.ts?, routes?/<text>.ts?}",
-	"└─ client?/",
-	"   ├─ lib?/",
-	"   ├─ types?/<Name>.ts?",
-	"   ├─ mutations?/use<text>Mutation.ts?",
-	"   ├─ queries?/<text>Query.ts? (not use[A-Z]...)",
-	"   ├─ hooks?/use<text>.ts?",
-	"   ├─ routes?/<Name>Route.tsx?",
-	"   └─ components?/",
-	"      ├─ <Name>.tsx?",
-	"      └─ <Name>?/",
-	"         ├─ {folderName}.tsx",
-	"         ├─ lib?/",
-	"         ├─ hooks?/use<text>.ts?",
-	"         └─ components?/ {<Name>.tsx?, <Name>?/{folderName}.tsx}",
+	"├─ shared?/  foundation",
+	"├─ server?/  foundation, router.ts?, routes?, procedures?, operations?",
+	"└─ client?/  foundation, routes?, components?, hooks?, queries?, mutations?",
+	"foundation = constants?/UPPER_CASE.ts, schemas?/<name>Schema.ts, types?/<Name>.ts, lib?/<name>.ts",
+	"UI: <Name>.tsx, <Name>Route.tsx, use<Name>.ts; data: <name>Query.ts (not use[A-Z]...), <name>Mutation.ts or use<Name>Mutation.ts",
+	"Owners: <name>.ts or <name>/{folderName}.ts + private foundation; likewise for TSX.",
+	"Components may also own flat components/ and hooks/. No recursive or entry-only owner folders.",
 ]
 
 const canonicalImportRules = (rules: ProjectStructureConfig["independentModules"]): string => JSON.stringify(
@@ -140,31 +131,31 @@ const canonicalImportRules = (rules: ProjectStructureConfig["independentModules"
 		module: rule.module,
 		allow: [...new Set(rule.allowImportsFrom)].sort(),
 		deny: [...new Set(rule.denyImportsFrom ?? [])].sort(),
+		types: [...(rule.allowTypeImportsFrom ?? [])].sort(),
+		runtime: rule.denyRuntimeImports,
 		reason: rule.reason ?? "",
 	})).sort((left, right) => left.module.localeCompare(right.module)),
 )
 
 const renderVsaImports = (config: ProjectStructureConfig): string[] | undefined => {
 	if (!isDeepStrictEqual(config.folderStructure, vsaDefaults.folderStructure)) return undefined
-	const shared = config.independentModules.find((rule) => rule.module.endsWith("/src/shared/**"))
-	if (shared === undefined) return undefined
-	const packagePath = shared.module.slice(0, -"/src/shared/**".length)
-	const peers = [...new Set(shared.allowImportsFrom
-		.filter((pattern) => pattern.endsWith("/src/shared/**") && pattern !== shared.module)
-		.map((pattern) => pattern.slice(0, -"/src/shared/**".length)))]
+	const shared = config.independentModules.find((rule) => rule.module.endsWith("src/shared/constants/*.ts"))
+	if (!shared) return undefined
+	const suffix = "/src/shared/constants/*.ts"
+	const packagePath = shared.module.endsWith(suffix) ? shared.module.slice(0, -suffix.length) : "."
+	const peers = shared.allowImportsFrom
+		.filter((pattern) => pattern.endsWith(suffix) && pattern !== shared.module)
+		.map((pattern) => pattern.slice(0, -suffix.length))
 	const expected = vsaPackage({ path: packagePath, peers }).independentModules!
 	if (canonicalImportRules(config.independentModules) !== canonicalImportRules(expected)) return undefined
 	return [
 		"**Imports** (under `src/`; arrows permit direct imports of any lower layer):",
-		"- All: npm packages, own/peer `shared/types`, and own/peer same-side `types`. Type folders import only these types and npm.",
-		"- Runtime: own/peer `shared/lib`, plus own `shared/<tier>`. Client/server peer access: same-side `lib` and matching tier only. Router's tier is `lib`; component-private lib gets no client lib access.",
-		`- Peers: ${peers.length === 0 ? "none" : peers.map(code).join(", ")}. No client/server cross-imports. Shared code imports only shared code; shared/lib is a leaf.`,
+		"- Runtimes see their own and shared foundations. Constants depend on constants; schemas compose schemas and constants. Types may derive from schemas via type-only imports.",
+		`- Peers: ${peers.length === 0 ? "none" : peers.map(code).join(", ")}. No client/server cross-imports. Shared code imports only shared code.`,
 		"",
-		"**Server:** `routes → procedures → lib`; `router.ts → procedures → lib` (never routes).",
-		"**Client:** `routes → components → hooks → queries/mutations → lib`.",
-		"- Lib may import siblings; procedures, hooks, queries and mutations cannot import own-tier siblings.",
-		"- Flat components compose each other. Component folders may use their own subtree, never another component folder. Private hooks use own lib plus client lib/queries/mutations, not global hooks or subcomponents.",
-		"- Nested component folders cannot access siblings or parent internals. Flat subcomponents may compose other flat subcomponents and top-level flat components, never parent internals.",
+		"**Server:** `router.ts / routes → procedures → operations → lib`. Expose router and operations, not internal procedures or lib.",
+		"**Client:** `routes → components → {hooks, queries, mutations} → lib`. Mutations may use queries for cache operations. Hooks never import queries or mutations. Execute queries in UI entries. Mutation hooks may use local hooks, mutation options and useQueryClient.",
+		"- Private parts are visible only within their owner. Sibling components can compose one another; procedures, hooks, queries and mutations cannot import own-tier siblings except mutation hooks consuming definitions.",
 		"",
 	]
 }
@@ -241,7 +232,8 @@ export const renderPackageSection = (project: DocsProject, heading: string): str
 						return {
 							key: code(localize(rule.module, project.root)),
 							rest: [
-								additional + (denied.length > 0 ? `; **Never:** ${formatImports(denied)}` : ""),
+								additional + (rule.allowTypeImportsFrom ? "; **Type only:** " + formatImports(rule.allowTypeImportsFrom) : "") +
+								(rule.denyRuntimeImports ? "; **Banned bindings:** " + code(JSON.stringify(rule.denyRuntimeImports)) : "") + (denied.length > 0 ? `; **Never:** ${formatImports(denied)}` : ""),
 								cell(rule.reason ?? ""),
 							],
 						}

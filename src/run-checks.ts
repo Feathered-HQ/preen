@@ -3,6 +3,7 @@ import { glob } from "tinyglobby"
 import { checkBannedPatterns } from "./checkers/banned-patterns/check-banned-patterns.js"
 import { checkFolderStructure } from "./checkers/folder-structure/check-folder-structure.js"
 import { checkIndependentModules } from "./checkers/independent-modules/check-independent-modules.js"
+import { checkPrivateExports } from "./checkers/check-private-exports.js"
 import { checkNamingRules } from "./checkers/naming-rules/check-naming-rules.js"
 import { checkRelativeImports } from "./checkers/relative-imports/check-relative-imports.js"
 import { checkTestPairing } from "./checkers/test-pairing/check-test-pairing.js"
@@ -47,6 +48,9 @@ export const runChecks = async (
 
 	const diagnostics: Diagnostic[] = []
 
+	if (config.privateExports?.length) {
+		diagnostics.push(...checkPrivateExports(cwd, files, config.privateExports))
+	}
 	if (config.bannedPatterns.length > 0) {
 		diagnostics.push(
 			...checkBannedPatterns({
@@ -107,7 +111,8 @@ export const runChecks = async (
 						const target = path.resolve(cwd, diagnostic.filePath)
 						// A diagnostic on a directory also covers files inside it.
 						return wanted.some(
-							(file) => file === target || file.startsWith(`${target}${path.sep}`),
+							(file) => file === target || file.startsWith(`${target}${path.sep}`) ||
+								(diagnostic.ruleId === "package-exports/private" && file === path.resolve(cwd, "package.json")),
 						)
 					}),
 		scannedFileCount: files.length,
