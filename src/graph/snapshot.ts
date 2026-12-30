@@ -5,7 +5,7 @@ import {
 } from "./graph-types.js"
 import { normalizeGraph } from "./normalize-graph.js"
 
-const snapshotSchema = z.object({
+export const snapshotSchema = z.object({
 	schemaVersion: z.literal(DEPENDENCY_GRAPH_SCHEMA_VERSION),
 	slices: z.array(z.object({ id: z.string(), root: z.string() })),
 	files: z.array(z.object({ id: z.string(), slice: z.string() })),

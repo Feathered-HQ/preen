@@ -14,6 +14,7 @@ import {
 } from "./checkers/validate/validateConfig.js"
 import { loadConfig } from "./config/load-config.js"
 import { formatDiagnostics } from "./diagnostics/format-diagnostics.js"
+import { runReview } from "./review/command.js"
 import { runChecks } from "./run-checks.js"
 import {
 	buildDependencyGraph,
@@ -39,6 +40,7 @@ type CliFlags = {
 	noColor?: boolean
 	maxWarnings?: number
 	output?: string
+	summary?: string
 	snapshot?: string
 	base?: string
 	head?: string
@@ -66,6 +68,8 @@ Usage:
   preen visualize rules          print configured import rules (Mermaid)
   preen graph [diff]             print observed dependencies or a diff
   preen snapshot                 update the dependency snapshot
+  preen review snapshot          cache graph and checks for clean HEAD
+  preen review                   compare baseline to working tree or cached head
   preen docs                     write architecture docs into AGENTS.md files
 
 Options:
@@ -76,8 +80,10 @@ Options:
   --max-warnings <n>    treat as failure if warnings exceed this number
   --output <path>       write output to a file
   --snapshot <path>     render an existing dependency snapshot
-  --base <path>         base snapshot for graph diff
-  --head <path>         head snapshot for graph diff (default: live source)
+  --base <path|ref>     base snapshot or cached review revision (review default: HEAD)
+  --head <path|ref>     head snapshot or cached review revision (default: live source)
+  --summary <path>      also save bounded review Markdown alongside JSON
+  --fail-on <list>      new-cycles,new-unresolved-imports; review also: new-errors,lost-coverage
   --scope <value>       all, slice:<id>, or path:<directory> (default: all)
   --granularity <value> file or slice (default: slice)
   --after-depth <n|all> outgoing dependency depth (default: all)
@@ -128,6 +134,7 @@ const parseCliFlags = (
 			"no-color": { type: "boolean", default: false },
 			"max-warnings": { type: "string" },
 			output: { type: "string" },
+			summary: { type: "string" },
 			snapshot: { type: "string" },
 			base: { type: "string" },
 			head: { type: "string" },
@@ -159,6 +166,7 @@ const parseCliFlags = (
 		if (Number.isFinite(parsed)) flags.maxWarnings = parsed
 	}
 	if (typeof values.output === "string") flags.output = values.output
+	if (typeof values.summary === "string") flags.summary = values.summary
 	if (typeof values.snapshot === "string") flags.snapshot = values.snapshot
 	if (typeof values.base === "string") flags.base = values.base
 	if (typeof values.head === "string") flags.head = values.head
@@ -421,6 +429,15 @@ export const runCli = async (argv: string[]): Promise<number> => {
 	const cwd = flags.cwd !== undefined ? path.resolve(flags.cwd) : process.cwd()
 	const useColor = flags.noColor !== true && process.stdout.isTTY === true
 	if (!useColor) kleur.enabled = false
+
+	if (command === "review") {
+		try {
+			return await runReview(cwd, positional, flags)
+		} catch (error) {
+			process.stderr.write(`review: ${error instanceof Error ? error.message : String(error)}\n`)
+			return 2
+		}
+	}
 
 	if (command === "snapshot" || command === "graph") {
 		try {

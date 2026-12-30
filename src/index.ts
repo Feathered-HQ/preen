@@ -1,3 +1,6 @@
+export { captureReviewSnapshot, parseReviewSnapshot, compareDiagnostics, type ReviewSnapshot } from "./review/baseline.js"
+export { reviewChanges, type ReviewChange } from "./review/changes.js"
+export { compareReviews, renderReview, reviewFailed, type ReviewReport } from "./review/report.js"
 export { defineConfig } from "./define-config.js"
 export type { UserConfig } from "./define-config.js"
 export { runChecks } from "./run-checks.js"

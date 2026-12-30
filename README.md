@@ -317,6 +317,59 @@ mermaid.live, or editor extensions.
 
 ---
 
+### Review a change
+
+Run at the Git root. Before starting work, run `preen review snapshot` on clean HEAD.
+This caches the graph, effective project configuration digests and diagnostics in Git's
+private directory, not in source control. Then run `preen review` to include staged,
+unstaged and untracked work. If the cache is missing, capture the baseline on a clean
+checkout first. Preen never switches revisions or runs old configuration implicitly.
+
+For CI, install dependencies on **both** checkouts and use the same Preen executable.
+Choose the merge base of the PR's actual target and head, not a hardcoded branch.
+Run in a read-only job without secrets: project configuration is executable code.
+
+```sh
+preen review snapshot --cwd /path/to/merge-base --output /tmp/base.json
+preen review snapshot --cwd /path/to/head --output /tmp/head.json
+# Run in the full-history head checkout with both commits available.
+preen review --base /tmp/base.json --head /tmp/head.json --json \
+  --output /tmp/review.json --summary /tmp/summary.md
+```
+
+Both arguments also accept Git refs with previously cached snapshots. Use the same
+analyzer version on both sides; regenerate local baselines after upgrading it. Never
+reuse an artifact based on an unverified branch name. A dirty checkout cannot produce
+a revision snapshot. Review snapshots are distinct from `preen snapshot` graph files.
+
+To include app callers without enforcing slice rules, set this in the workspace:
+
+```ts
+graph: {
+  includeTests: true,
+  analysisProjects: [
+    { id: "web", root: "apps/web", include: ["src/**/*.{ts,tsx}"], ignorePatterns: ["**/*.gen.ts"] },
+  ],
+}
+```
+
+A matching root and ID replaces only that project's graph filters. Explicit analysis
+projects supply their own filters. For other projects, `includeTests` removes standard
+TypeScript test-file exclusions. Tests are identified by file/path convention.
+
+The report compares diagnostic occurrences by rule, severity, path and normalized
+message, ignoring line shifts. A configuration digest change signals an edit, not
+necessarily relaxed permissions. Review all lost coverage before accepting removals.
+Direct consumers are distinct static importers from either revision, with runtime
+preferred over type-only; indirect counts never join paths across revisions. Dynamic
+imports, SQL, external modules and unresolved aliases may be missing. Import counts
+are not behavioral evidence. New cycle groups contain at least one new runtime edge.
+
+By default results are advisory. Opt in with `--fail-on new-errors,new-cycles,new-unresolved-imports,lost-coverage`
+or any subset. Exit 1 indicates a requested gate failed; exit 2 means analysis failed.
+The package API exposes `captureReviewSnapshot`, `parseReviewSnapshot`, `reviewChanges`,
+`compareReviews`, `renderReview` and `reviewFailed` for custom integrations.
+
 ## Configuration without the preset
 
 If your package doesn't fit VSA — or you want full control — use `defineConfig()` directly. The preset compiles down to this; everything it does, you can do by hand.

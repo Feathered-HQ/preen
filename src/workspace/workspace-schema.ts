@@ -1,5 +1,13 @@
 import { z } from "zod"
 
+const analysisProjectSchema = z.object({
+	root: z.string().min(1),
+	id: z.string().min(1),
+	include: z.array(z.string().min(1)).min(1),
+	ignorePatterns: z.array(z.string()).optional(),
+	tsconfig: z.string().min(1).optional(),
+})
+
 export const workspaceConfigSchema = z.object({
 	projects: z.array(z.string().min(1)).min(1),
 	/** Workspace purpose, shown in the root AGENTS.md block. */
@@ -18,17 +26,28 @@ export const workspaceConfigSchema = z.object({
 	graph: z
 		.object({
 			snapshot: z.string().min(1).default(".preen/dependency-graph.snapshot.json"),
+			includeTests: z.boolean().default(false),
+			analysisProjects: z.array(analysisProjectSchema).optional(),
 		})
-		.default({ snapshot: ".preen/dependency-graph.snapshot.json" }),
+		.default({
+			snapshot: ".preen/dependency-graph.snapshot.json",
+			includeTests: false,
+		}),
 })
 
 export type WorkspaceConfig = z.infer<typeof workspaceConfigSchema>
+
+export type AnalysisProjectConfig = z.infer<typeof analysisProjectSchema>
 
 export type UserWorkspaceConfig = {
 	projects: string[]
 	description?: string
 	guidelines?: string[]
-	graph?: { snapshot?: string }
+	graph?: {
+		snapshot?: string
+		includeTests?: boolean
+		analysisProjects?: AnalysisProjectConfig[]
+	}
 	docs?: {
 		layout?: "package" | "single"
 		command?: string
