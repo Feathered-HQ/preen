@@ -43,6 +43,7 @@ type CliFlags = {
 	summary?: string
 	snapshot?: string
 	base?: string
+	baseSource?: string
 	head?: string
 	format?: string
 	scope?: string
@@ -82,6 +83,7 @@ Options:
   --snapshot <path>     render an existing dependency snapshot
   --base <path|ref>     base snapshot or cached review revision (review default: HEAD)
   --head <path|ref>     head snapshot or cached review revision (default: live source)
+  --base-source <dir>   clean merge-base checkout for replaying changed review rules
   --summary <path>      also save bounded review Markdown alongside JSON
   --fail-on <list>      new-cycles,new-unresolved-imports; review also: new-errors,lost-coverage
   --scope <value>       all, slice:<id>, or path:<directory> (default: all)
@@ -137,6 +139,7 @@ const parseCliFlags = (
 			summary: { type: "string" },
 			snapshot: { type: "string" },
 			base: { type: "string" },
+			"base-source": { type: "string" },
 			head: { type: "string" },
 			format: { type: "string" },
 			scope: { type: "string" },
@@ -169,6 +172,7 @@ const parseCliFlags = (
 	if (typeof values.summary === "string") flags.summary = values.summary
 	if (typeof values.snapshot === "string") flags.snapshot = values.snapshot
 	if (typeof values.base === "string") flags.base = values.base
+	if (typeof values["base-source"] === "string") flags.baseSource = values["base-source"]
 	if (typeof values.head === "string") flags.head = values.head
 	if (typeof values.format === "string") flags.format = values.format
 	if (typeof values.scope === "string") flags.scope = values.scope

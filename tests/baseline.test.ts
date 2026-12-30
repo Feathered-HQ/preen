@@ -157,6 +157,8 @@ test("captureReviewSnapshot policies are stable across workspace locations, sort
 			["alpha", "zeta"],
 		)
 		assert.deepEqual(first.policies, second.policies)
+		assert.equal(first.policy?.fingerprint, second.policy?.fingerprint)
+		assert.deepEqual(first.policy, second.policy)
 
 		writeTestProject(firstRoot, {
 			projectName: "first",

@@ -10,12 +10,14 @@ import type { DependencyGraph } from "../graph/graph-types.js"
 import { snapshotSchema } from "../graph/snapshot.js"
 import { normalizeGraph } from "../graph/normalize-graph.js"
 import { runChecks } from "../run-checks.js"
-import { loadWorkspace } from "../workspace/load-workspace.js"
+import { loadPolicy, bindPolicy, normalizeWorkspacePaths, policySchema, type ArchitecturePolicy } from "./policy.js"
 
 export type ReviewSnapshot = {
 	schemaVersion: 1
 	revision: string
 	graph: DependencyGraph
+	policy?: ArchitecturePolicy
+	missingProjects?: string[]
 	diagnostics: Diagnostic[]
 	policies?: Array<{ slice: string; digest: string }>
 }
@@ -54,6 +56,8 @@ const reviewSnapshotSchema = z.object({
 	schemaVersion: z.literal(1),
 	revision: z.string(),
 	graph: snapshotSchema,
+	policy: policySchema.optional(),
+	missingProjects: z.array(z.string()).optional(),
 	diagnostics: z.array(diagnosticSchema),
 	policies: z
 		.array(z.object({ slice: z.string(), digest: z.string() }))
@@ -62,33 +66,6 @@ const reviewSnapshotSchema = z.object({
 
 const escapeRegExp = (value: string): string =>
 	value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-
-const normalizeWorkspacePaths = (
-	text: string,
-	workspaceRoot: string,
-): string => {
-	const roots = [
-		...new Set([workspaceRoot, workspaceRoot.replaceAll("\\", "/")]),
-	]
-		.filter((root) => root.length > 0)
-		.sort((left, right) => right.length - left.length)
-	let normalized = text
-	for (const root of roots) {
-		const pattern = new RegExp(
-			`${escapeRegExp(root)}(?![A-Za-z0-9._-])([\\\\/][^\\s"'(),;]*)?`,
-			"g",
-		)
-		normalized = normalized.replace(
-			pattern,
-			(_match, tail: string | undefined) => {
-				if (tail === undefined) return "."
-				const relative = tail.slice(1).split(/[\\/]/).join("/")
-				return relative.length === 0 ? "." : relative
-			},
-		)
-	}
-	return normalized
-}
 
 const toWorkspaceRelativePosix = (
 	workspaceRoot: string,
@@ -101,24 +78,26 @@ const toWorkspaceRelativePosix = (
 	return path.relative(workspaceRoot, absolutePath).split(path.sep).join("/")
 }
 
-const hashProjectConfig = (
-	config: unknown,
-	workspaceRoot: string,
-): string => {
-	const serialized = JSON.stringify(config, (_key, value) =>
-		typeof value === "string"
-			? normalizeWorkspacePaths(value, workspaceRoot)
-			: value,
-	)
-	return createHash("sha256").update(serialized).digest("hex")
-}
-
 export const captureReviewSnapshot = async (
 	cwd: string,
 	revision: string,
 ): Promise<ReviewSnapshot> => {
-	const workspace = await loadWorkspace(cwd)
-	const graph = await buildDependencyGraph(workspace)
+	return analyze({ source: cwd, revision, policy: await loadPolicy({ cwd }) })
+}
+
+export const analyze = async (options: {
+	source: string
+	policy: ArchitecturePolicy
+	revision?: string
+	mode?: "baseline"
+}): Promise<ReviewSnapshot> => {
+	const { source, policy, revision = "working-tree" } = options
+	const workspace = bindPolicy(source, policySchema.parse(policy))
+	const { missingProjects } = workspace
+	if (missingProjects.length && options.mode !== "baseline") {
+		throw new Error("missing policy projects: " + missingProjects.join(", "))
+	}
+	const graph = await buildDependencyGraph(workspace, { allowEmptyAnalysisProjects: options.mode === "baseline" })
 	const diagnostics: Diagnostic[] = []
 
 	for (const project of workspace.projects) {
@@ -145,7 +124,7 @@ export const captureReviewSnapshot = async (
 	const policies = workspace.projects
 		.map((project) => ({
 			slice: project.slice.id,
-			digest: hashProjectConfig(project.config, workspace.root),
+			digest: createHash("sha256").update(JSON.stringify(project.config)).digest("hex"),
 		}))
 		.sort((left, right) => left.slice.localeCompare(right.slice))
 
@@ -153,6 +132,8 @@ export const captureReviewSnapshot = async (
 		schemaVersion: 1,
 		revision,
 		graph,
+		policy,
+		missingProjects,
 		diagnostics,
 		policies,
 	}

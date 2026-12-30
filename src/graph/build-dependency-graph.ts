@@ -14,6 +14,12 @@ import {
 } from "./graph-types.js"
 import { normalizeGraph } from "./normalize-graph.js"
 
+export type GraphWorkspace = {
+	root: string
+	projects: Omit<LoadedWorkspace["projects"][number], "configPath">[]
+	config: Pick<LoadedWorkspace["config"], "graph">
+}
+
 const absoluteKey = (value: string): string => {
 	const absolute = path.resolve(value).split(path.sep).join("/")
 	return process.platform === "win32" ? absolute.toLowerCase() : absolute
@@ -45,7 +51,7 @@ type GraphProject = {
 }
 
 const resolveAnalysisProject = (
-	workspace: LoadedWorkspace,
+	workspace: GraphWorkspace,
 	analysis: AnalysisProjectConfig,
 ): { absoluteRoot: string; root: string } => {
 	const absoluteRoot = path.resolve(workspace.root, analysis.root)
@@ -70,7 +76,7 @@ const resolveAnalysisProject = (
 	}
 }
 
-const buildGraphProjects = (workspace: LoadedWorkspace): GraphProject[] => {
+const buildGraphProjects = (workspace: GraphWorkspace): GraphProject[] => {
 	const includeTests = workspace.config.graph.includeTests ?? false
 	const graphProjects: GraphProject[] = workspace.projects.map((project) => ({
 		cwd: project.cwd,
@@ -162,7 +168,8 @@ const validateAnalysisMatches = (
 }
 
 export const buildDependencyGraph = async (
-	workspace: LoadedWorkspace,
+	workspace: GraphWorkspace,
+	options: { allowEmptyAnalysisProjects?: boolean } = {},
 ): Promise<DependencyGraph> => {
 	const graphProjects = buildGraphProjects(workspace)
 	const realWorkspaceRoot = fs.realpathSync(workspace.root)
@@ -179,7 +186,7 @@ export const buildDependencyGraph = async (
 			dot: false,
 			onlyFiles: true,
 		})
-		if (project.validateAnalysisClaims) {
+		if (project.validateAnalysisClaims && (matches.length || !options.allowEmptyAnalysisProjects)) {
 			validateAnalysisMatches(
 				project,
 				matches,

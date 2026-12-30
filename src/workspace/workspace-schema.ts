@@ -8,7 +8,20 @@ const analysisProjectSchema = z.object({
 	tsconfig: z.string().min(1).optional(),
 })
 
+const level = z.enum(["error", "warning", "info"])
+export const reviewSettingsSchema = z.object({
+	regressions: level.optional(),
+	newCycles: level.optional(),
+	unresolvedImports: level.optional(),
+	lostCoverage: level.optional(),
+	policyChanges: level.optional(),
+	newlyDetected: level.optional(),
+}).strict()
+
+export type ReviewSettings = z.infer<typeof reviewSettingsSchema>
+
 export const workspaceConfigSchema = z.object({
+	review: reviewSettingsSchema.optional(),
 	projects: z.array(z.string().min(1)).min(1),
 	/** Workspace purpose, shown in the root AGENTS.md block. */
 	description: z.string().optional(),
@@ -40,6 +53,7 @@ export type WorkspaceConfig = z.infer<typeof workspaceConfigSchema>
 export type AnalysisProjectConfig = z.infer<typeof analysisProjectSchema>
 
 export type UserWorkspaceConfig = {
+	review?: ReviewSettings
 	projects: string[]
 	description?: string
 	guidelines?: string[]

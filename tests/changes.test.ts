@@ -5,6 +5,7 @@ import path from "node:path"
 import { execFileSync } from "node:child_process"
 import test from "node:test"
 import { runReview } from "../src/review/command.js"
+import { review } from "../src/review/review.js"
 import { parseNameStatus, reviewChanges } from "../src/review/changes.js"
 
 const createTempRepo = () => {
@@ -163,6 +164,11 @@ test("review identifies unchanged consumers, enforces new errors and rejects dir
 		write("src/consumer.ts", 'import { data } from "./data"; export const result = data')
 		const base = repo.commit("base")
 		await runReview(repo.root, ["snapshot"], {})
+		const checkout = { directory: repo.root, revision: base }
+		const control = await review({ base: checkout, head: checkout })
+		assert.equal(control.diagnostics.existingCount, 1)
+		assert.equal(control.diagnostics.newlyDetected.length, 0)
+		assert.equal(control.files.length, 0)
 		write("src/data.ts", "export const data = 2")
 		write("src/blockedNew.ts", "export const added = 1")
 		write("notes.md", "outside graph")
@@ -179,11 +185,8 @@ test("review identifies unchanged consumers, enforces new errors and rejects dir
 		assert.equal(report.diagnostics.introduced[0].filePath, "src/blockedNew.ts")
 		assert.match(read(options.summary), /src\/consumer.ts/)
 		write("preen.config.ts", 'export default { ignorePatterns: ["src/blocked*.ts"] }')
-		assert.equal(await runReview(repo.root, [], { ...options, failOn: "lost-coverage" }), 1)
-		const narrower = JSON.parse(read(output))
-		assert.deepEqual(narrower.coverage.lostCoverage, ["src/blockedOld.ts"])
-		assert.equal(narrower.policyChanges.length, 1)
-		assert.deepEqual(narrower.policyFiles, ["preen.config.ts"])
+		await assert.rejects(runReview(repo.root, [], options), /--base-source/)
+		await assert.rejects(runReview(repo.root, [], { ...options, baseSource: repo.root }), /clean checkout/)
 		write("preen.config.ts", 'export default { bannedPatterns: ["src/blocked*.ts"] }')
 		const head = repo.commit("change")
 		await runReview(repo.root, ["snapshot"], { output: ".git/head-snapshot" })

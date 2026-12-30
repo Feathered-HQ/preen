@@ -19,7 +19,7 @@ const nameSpecSchema = z.union([
 	}),
 ])
 
-type FolderEntryInput = {
+export type FolderEntryInput = {
 	name?: z.infer<typeof nameSpecSchema>
 	ruleId?: string
 	optional?: boolean

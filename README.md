@@ -333,11 +333,18 @@ Run in a read-only job without secrets: project configuration is executable code
 preen review snapshot --cwd /path/to/merge-base --output /tmp/base.json
 preen review snapshot --cwd /path/to/head --output /tmp/head.json
 # Run in the full-history head checkout with both commits available.
-preen review --base /tmp/base.json --head /tmp/head.json --json \
+preen review --base /tmp/base.json --head /tmp/head.json --base-source /path/to/merge-base --json \
   --output /tmp/review.json --summary /tmp/summary.md
 ```
 
-Both arguments also accept Git refs with previously cached snapshots. Use the same
+If the effective policy changed, Preen applies the new policy to the clean base
+source as a third evaluation. Without that source, a snapshot alone cannot separate
+new findings from newly enforced rules, so the command exits 2 instead of guessing.
+With an unchanged policy, it reuses the original analysis. You can also use
+`preen review --base-source /path/to/merge-base` directly to compare that checkout
+with your working tree. Supply the actual merge base; Preen does not move branches.
+
+Both snapshot arguments also accept Git refs with previously cached snapshots. Use the same
 analyzer version on both sides; regenerate local baselines after upgrading it. Never
 reuse an artifact based on an unverified branch name. A dirty checkout cannot produce
 a revision snapshot. Review snapshots are distinct from `preen snapshot` graph files.
@@ -367,8 +374,41 @@ are not behavioral evidence. New cycle groups contain at least one new runtime e
 
 By default results are advisory. Opt in with `--fail-on new-errors,new-cycles,new-unresolved-imports,lost-coverage`
 or any subset. Exit 1 indicates a requested gate failed; exit 2 means analysis failed.
-The package API exposes `captureReviewSnapshot`, `parseReviewSnapshot`, `reviewChanges`,
-`compareReviews`, `renderReview` and `reviewFailed` for custom integrations.
+### Review API
+
+```ts
+import { review, evaluateReview, renderReview } from "@feathered/preen"
+
+const report = await review({
+  base: { directory: baseDirectory, revision: mergeBaseSha },
+  head: { directory: headDirectory, revision: headSha },
+})
+const result = evaluateReview(report)
+console.log(renderReview(report, { format: "markdown", detail: "summary" }))
+```
+
+The head checkout needs both commits in its history. Each checkout must be clean,
+with its dependencies installed. Snapshot files include resolved policy data; keep
+them private and regenerate snapshots created before portable policy support.
+
+For explicit control use `loadPolicy({ cwd })` and `analyze({ source, policy, revision })`.
+Pass `mode: "baseline"` only when applying head rules to the original source: newly
+added project roots can then be absent and are reported separately. Use
+`compare({ original, baseline, current, changes })` with changes from `reviewChanges`.
+The two-snapshot `compareReviews` shortcut requires matching policies.
+
+Report schema 2 compares original to baseline for policy effects (`newlyDetected`,
+`noLongerDetected`, `newlyObserved` and `noLongerObserved`), then baseline to current
+for code changes (`diagnostics.regressions`, also exposed as `introduced`, and `resolved`).
+A violation newly revealed and fixed in the same change appears in both transitions.
+Import deltas are in `dependencies.added` and `dependencies.removed`; direct and indirect
+consumers are in `impact.files`. A changed rule is not proof of weaker permissions.
+
+Configure workspace `review` levels (`info`, `warning`, `error`) for `regressions`,
+`newCycles`, `unresolvedImports`, `lostCoverage`, `policyChanges` and `newlyDetected`.
+Omitted categories are informational. The CLI uses the original revision's settings
+plus explicit gates, not the PR's new thresholds. `evaluateReview(report, settings)`
+allows a trusted caller to supply a separate set of levels.
 
 ## Configuration without the preset
 
