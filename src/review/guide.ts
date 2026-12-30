@@ -4,7 +4,6 @@ import { label } from "./label.js"
 
 const MAX_COMMENT_LENGTH = 60_000
 const MAX_STARTING_FILES = 10
-const MAX_PACKAGE_ROWS = 15
 const MAX_LISTED = 10
 const WIDELY_USED = 5
 
@@ -19,18 +18,18 @@ const table = (header: string[], rows: string[][]) => [
 ].join("\n")
 
 const createLinks = (report: ReviewReport, pullRequestUrl?: string) => {
-	if (pullRequestUrl === undefined) return (file: string, line?: number) => label(line ? `${file}:${line}` : file)
+	if (pullRequestUrl === undefined) return label
 	const match = /^(https:\/\/[^/\s()]+\/[\w.-]+\/[\w.-]+)\/pull\/\d+$/.exec(pullRequestUrl)
 	if (!match) throw new Error(`invalid pull request URL: ${pullRequestUrl}`)
 	const changed = new Set(report.files.map(file => file.path))
-	return (file: string, line?: number) => {
-		const text = label(line ? `${file}:${line}` : file)
+	return (file: string) => {
+		const text = label(file)
 		if (changed.has(file)) {
 			const anchor = createHash("sha256").update(file).digest("hex")
-			return `[${text}](${pullRequestUrl}/files#diff-${anchor}${line ? `R${line}` : ""})`
+			return `[${text}](${pullRequestUrl}/files#diff-${anchor})`
 		}
 		const encoded = file.split("/").map(encodeURIComponent).join("/")
-		return `[${text}](${match[1]}/blob/${report.head}/${encoded}${line ? `#L${line}` : ""})`
+		return `[${text}](${match[1]}/blob/${report.head}/${encoded})`
 	}
 }
 
@@ -54,31 +53,17 @@ const rankStartingFiles = (report: ReviewReport, consumers: ReturnType<typeof su
 		entry.reasons.add(reason)
 		reasons.set(file, entry)
 	}
-	const violations = new Map<string, number>()
-	for (const item of report.diagnostics.regressions) {
-		violations.set(item.filePath, (violations.get(item.filePath) ?? 0) + 1)
-	}
-	for (const [file, count] of violations) add(file, 0, `${count} new architecture ${count === 1 ? "violation" : "violations"}`)
-	for (const cycle of report.dependencies.cycles.introduced) {
-		const members = new Set(cycle)
-		for (const edge of report.dependencies.added) {
-			if (edge.kind === "runtime" && members.has(edge.from) && members.has(edge.to)) {
-				add(edge.from, 0, "adds an import that is part of a runtime cycle")
-			}
-		}
-	}
-	for (const item of report.dependencies.unresolvedImports.introduced) add(item.from, 0, "has an import that does not resolve")
 	for (const row of report.dependencies.packages) {
 		if (row.status !== "new" && row.status !== "new-runtime") continue
 		const reason = row.status === "new"
 			? `first dependency of ${label(row.from)} on ${label(row.to)}`
 			: `first runtime dependency of ${label(row.from)} on ${label(row.to)}`
-		for (const file of row.addedIn) add(file, 1, reason)
+		for (const file of row.addedIn) add(file, 0, reason)
 	}
 	for (const { path, unchanged, runtimeCount, otherPackages } of consumers) {
 		const typeOnly = unchanged.length - runtimeCount
-		const scope = otherPackages.size ? `, reaching ${plural(otherPackages.size, "other package")}` : ""
-		add(path, 2, `used by ${plural(unchanged.length, "file")} this PR does not change${scope}${typeOnly ? ` (${typeOnly} type-only)` : ""}`)
+		const scope = otherPackages.size ? `, in ${plural(otherPackages.size, "other package")}` : ""
+		add(path, 1, `used by ${plural(unchanged.length, "file")} this PR does not change${scope}${typeOnly ? ` (${typeOnly} type-only)` : ""}`)
 	}
 	const consumerRank = new Map(consumers.map((file, index) => [file.path, index]))
 	return [...reasons].map(([path, entry]) => ({ path, ...entry })).sort((left, right) =>
@@ -87,84 +72,55 @@ const rankStartingFiles = (report: ReviewReport, consumers: ReturnType<typeof su
 		left.path.localeCompare(right.path))
 }
 
-const statusText = {
-	new: "**New dependency**",
-	"new-runtime": "**Now a runtime dependency**",
-	removed: "Removed",
-	changed: "Changed",
+const packageStatus = { new: "new", "new-runtime": "now at runtime", removed: "removed" }
+
+const describeRuleChanges = ({ coverage, diagnostics, policy, policyChanges }: ReviewReport) => {
+	if (!policy.changed && !coverage.lostCoverage.length) return undefined
+	const packages = policyChanges.length
+		? ` for ${plural(policyChanges.length, "package")}: ${policyChanges.slice(0, MAX_LISTED).map(label).join(", ")}${policyChanges.length > MAX_LISTED ? ", ..." : ""}`
+		: ""
+	const loosened = [
+		...(diagnostics.noLongerDetected.length ? [`${plural(diagnostics.noLongerDetected.length, "violation")} no longer reported`] : []),
+		...(coverage.lostCoverage.length ? [`${plural(coverage.lostCoverage.length, "file")} no longer checked`] : []),
+	]
+	return `**Architecture rules changed**${packages}.${loosened.length ? ` Without a code fix: ${loosened.join(", ")}.` : ""}`
 }
 
 export const renderReviewGuide = (report: ReviewReport, options: { pullRequestUrl?: string } = {}): string => {
 	const link = createLinks(report, options.pullRequestUrl)
-	const { coverage, diagnostics, dependencies, policy } = report
-	const list = <T>(items: readonly T[], render: (item: T) => string, limit = MAX_LISTED) => [
-		...items.slice(0, limit).map(item => `- ${render(item)}`),
-		...(items.length > limit ? [`- and ${items.length - limit} more in the full report`] : []),
-	].join("\n")
-	const details = (title: string, body: string) =>
-		`<details>\n<summary>${title}</summary>\n\n${body}\n\n</details>`
-
 	const consumers = summarizeConsumers(report)
 	const starting = rankStartingFiles(report, consumers)
+	const packages = report.dependencies.packages.flatMap(({ from, to, status }) =>
+		status === "changed" ? [] : [`${label(from)} → ${label(to)} (${packageStatus[status]})`])
+	const ruleChanges = describeRuleChanges(report)
 	const sections: string[] = []
 
 	if (starting.length) {
 		const rows = starting.slice(0, MAX_STARTING_FILES).map(file => [link(file.path), [...file.reasons].join("; ")])
 		const rest = starting.length - rows.length
-		sections.push(`#### Where to start\n\n${table(["File", "Why"], rows)}${rest ? `\n\nand ${plural(rest, "more file")} in the full report` : ""}`)
+		sections.push(`${table(["Start with", "Why"], rows)}${rest ? `\n\nand ${plural(rest, "more file")} in the full report` : ""}`)
+	}
+	if (packages.length) {
+		const rest = packages.length - MAX_LISTED
+		sections.push(`**Package dependencies:** ${packages.slice(0, MAX_LISTED).join(", ")}${rest > 0 ? `, and ${rest} more in the full report` : ""}`)
+	}
+	if (ruleChanges) sections.push(ruleChanges)
+	if (!sections.length) {
+		sections.push(report.coverage.analyzed
+			? "No wider impact found in static imports."
+			: "This PR changes no files that Preen analyzes.")
 	}
 
-	const concerns = [
-		...diagnostics.regressions.map(item => `${link(item.filePath, item.range?.start.line || undefined)} ${label(item.message)}`),
-		...dependencies.cycles.introduced.map(cycle =>
-			`Runtime cycle across ${plural(cycle.length, "file")}: ${cycle.slice(0, 4).map(file => link(file)).join(", ")}${cycle.length > 4 ? ", ..." : ""}`),
-		...dependencies.unresolvedImports.introduced.map(item => `${link(item.from)} imports ${label(item.specifier)}, which does not resolve`),
-	]
-	if (concerns.length) sections.push(`#### New problems\n\n${list(concerns, item => item)}`)
-
-	if (dependencies.packages.length) {
-		const rows = dependencies.packages.slice(0, MAX_PACKAGE_ROWS).map(row => {
-			const files = [...new Set([...row.addedIn, ...row.removedIn])]
-			const more = files.length > 3 ? `, and ${files.length - 3} more` : ""
-			return [
-				`${label(row.from)} → ${label(row.to)}`,
-				statusText[row.status],
-				`${row.runtime.before} → ${row.runtime.after}`,
-				`${row.type.before} → ${row.type.after}`,
-				files.slice(0, 3).map(file => link(file)).join(", ") + more,
-			]
-		})
-		const rest = dependencies.packages.length - rows.length
-		sections.push(`#### Dependencies between packages\n\n${table(["Packages", "Change", "Runtime imports", "Type imports", "Where"], rows)}${rest ? `\n\nand ${rest} more in the full report` : ""}`)
-	}
-
-	const policyNotes = [
-		...(report.policyChanges.length ? [`Rules changed for ${plural(report.policyChanges.length, "package")}: ${report.policyChanges.slice(0, MAX_LISTED).map(label).join(", ")}${report.policyChanges.length > MAX_LISTED ? ", ..." : ""}`] : []),
-		...(policy.analysisChanged ? [`The set of analyzed files changed: the base now covers ${coverage.baselineFiles} files instead of ${coverage.baseFiles}`] : []),
-		...(policy.settingsChanged ? ["Enforcement settings changed; this review used the settings from the base branch"] : []),
-		...(diagnostics.newlyDetected.length ? [`${plural(diagnostics.newlyDetected.length, "existing violation")} now reported by the new rules, not caused by code in this PR`] : []),
-		...(diagnostics.noLongerDetected.length ? [`**${plural(diagnostics.noLongerDetected.length, "violation")} no longer reported** because the rules changed, not because the code was fixed`] : []),
-		...(coverage.lostCoverage.length ? [`**${plural(coverage.lostCoverage.length, "file")} no longer analyzed**: ${coverage.lostCoverage.slice(0, 3).map(file => link(file)).join(", ")}${coverage.lostCoverage.length > 3 ? ", ..." : ""}`] : []),
-	]
-	if (policyNotes.length) sections.push(`#### Architecture rules\n\n${list(policyNotes, item => item)}`)
-
-	const optional = [
-		...consumers.slice(0, MAX_STARTING_FILES).map(file => details(
-			`Files that use <code>${escapeHtml(file.path)}</code> and are not in this PR (${file.unchanged.length})`,
-			list(file.unchanged, importer => `${link(importer.path)}${importer.kind === "type" ? " (type-only)" : ""}`),
-		)),
-		...(coverage.outsideGraph.length ? [details(
-			`Changed files Preen did not analyze (${coverage.outsideGraph.length})`,
-			list(coverage.outsideGraph, file => link(file), 30),
-		)] : []),
-	]
-
-	const resolved = diagnostics.resolved.length ? `, ${plural(diagnostics.resolved.length, "violation")} fixed` : ""
-	const headline = `${sections.length ? "" : "No architectural changes to review. "}${plural(report.files.length, "changed file")}, ${coverage.analyzed} analyzed${resolved}.`
-	const footer = `<sub>Commit ${label(report.head.slice(0, 12))}. Static imports only: SQL, dynamic loading and runtime behavior are not checked.</sub>`
-	const blocks = [`### Architecture review\n\n${headline}`, ...sections]
+	const footer = `<sub>Commit ${label(report.head.slice(0, 12))}. Based on static imports, not SQL or runtime behavior.</sub>`
+	const blocks = ["### Review guide", ...sections]
 	let length = [...blocks, footer].join("\n\n").length
-	for (const block of optional) {
+	for (const file of consumers.slice(0, MAX_STARTING_FILES)) {
+		const rest = file.unchanged.length - MAX_LISTED
+		const importers = [
+			...file.unchanged.slice(0, MAX_LISTED).map(importer => `- ${link(importer.path)}${importer.kind === "type" ? " (type-only)" : ""}`),
+			...(rest > 0 ? [`- and ${rest} more in the full report`] : []),
+		].join("\n")
+		const block = `<details>\n<summary>Files that use <code>${escapeHtml(file.path)}</code> and are not in this PR (${file.unchanged.length})</summary>\n\n${importers}\n\n</details>`
 		if (length + block.length + 2 > MAX_COMMENT_LENGTH) break
 		blocks.push(block)
 		length += block.length + 2

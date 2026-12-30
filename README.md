@@ -374,8 +374,10 @@ are not behavioral evidence. New cycle groups contain at least one new runtime e
 
 Add `--comment guide.md --pull-request-url https://github.com/owner/repo/pull/1` to save
 a guide for reviewers, ready to post as a pull request comment. It ranks the changed files
-to read first: new problems, then first dependencies between packages, then files with
-many consumers the PR does not touch. Package dependencies ignore imports from tests.
+to read first: first dependencies between packages, then files with many consumers the
+PR does not touch. It also names new and removed package dependencies and changed rules.
+It leaves out violations and cycles: gate those with `--fail-on`, which still saves the
+guide when it exits 1. Package dependencies ignore imports from tests.
 Without the URL, files are not linked. Post it from a job that does not run project code.
 
 By default results are advisory. Opt in with `--fail-on new-errors,new-cycles,new-unresolved-imports,lost-coverage`

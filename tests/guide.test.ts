@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import test from "node:test"
 import type { Diagnostic } from "../src/diagnostics/diagnostic.js"
 import type { GraphEdge } from "../src/graph/graph-types.js"
-import { compareReviews, renderReviewGuide, type ReviewChange, type ReviewSnapshot } from "../src/index.js"
+import { compare, compareReviews, renderReviewGuide, type ReviewChange, type ReviewSnapshot } from "../src/index.js"
 
 const sliceOf = (file: string) => file.split("/")[0]!
 
@@ -29,7 +29,7 @@ const modified = (...paths: string[]): ReviewChange[] => paths.map(path => ({ pa
 const users = Array.from({ length: 6 }, (_, index) => `app/user${index}.ts`)
 const files = ["app/page.ts", "app/page.test.ts", ...users, "billing/pay.ts", "common/table.ts"]
 
-test("the guide ranks new problems, then first package dependencies, then widely used files", () => {
+test("the guide ranks first package dependencies before widely used files and leaves violations to the check", () => {
 	const shared = users.map(user => runtime(user, "common/table.ts"))
 	const base = snapshot("a".repeat(40), files, shared)
 	const violation: Diagnostic = {
@@ -47,14 +47,15 @@ test("the guide ranks new problems, then first package dependencies, then widely
 	const report = compareReviews(base, head, modified("app/page.ts", "app/page.test.ts", "billing/pay.ts", "common/table.ts"))
 	const guide = renderReviewGuide(report, { pullRequestUrl: "https://github.com/owner/repo/pull/12" })
 
-	const start = guide.slice(guide.indexOf("#### Where to start"), guide.indexOf("#### New problems"))
-	const positions = ["billing/pay.ts", "app/page.ts", "common/table.ts"].map(file => start.indexOf(`[\`${file}\`]`))
-	assert.ok(positions.every(position => position > 0), start)
-	assert.deepEqual(positions, [...positions].sort((left, right) => left - right))
-	assert.match(start, /used by 6 files this PR does not change, reaching 1 other package/)
+	const rows = guide.split("\n").filter(line => line.startsWith("| [")).map(line => /`([^`]+)`/.exec(line)?.[1])
+	assert.deepEqual(rows, ["app/page.ts", "common/table.ts"])
+	assert.match(guide, /used by 6 files this PR does not change, in 1 other package/)
+	assert.match(guide, /\*\*Package dependencies:\*\* `app` → `billing` \(new\)/)
+	assert.equal(report.diagnostics.regressions.length, 1)
+	assert.doesNotMatch(guide, /violation|import is not allowed/)
 
-	const anchor = createHash("sha256").update("billing/pay.ts").digest("hex")
-	assert.ok(guide.includes(`https://github.com/owner/repo/pull/12/files#diff-${anchor}R7`))
+	const anchor = createHash("sha256").update("app/page.ts").digest("hex")
+	assert.ok(guide.includes(`https://github.com/owner/repo/pull/12/files#diff-${anchor})`))
 	assert.ok(guide.includes(`https://github.com/owner/repo/blob/${"b".repeat(40)}/app/user0.ts`))
 
 	assert.deepEqual(report.dependencies.packages.map(({ from, to, status }) => [from, to, status]), [["app", "billing", "new"]])
@@ -89,14 +90,32 @@ test("runtime consumers outrank a larger number of type-only consumers", () => {
 	])
 	const guide = renderReviewGuide(compareReviews(base, { ...base, revision: "b".repeat(40) }, modified("common/table.ts", "common/types.ts")))
 	assert.ok(guide.indexOf("common/table.ts") < guide.indexOf("common/types.ts"))
-	assert.match(guide, /used by 6 files this PR does not change, reaching 1 other package \(6 type-only\)/)
+	assert.match(guide, /used by 6 files this PR does not change, in 1 other package \(6 type-only\)/)
 })
 
 test("an isolated change produces one line without sections", () => {
 	const base = snapshot("a".repeat(40), files, [])
 	const guide = renderReviewGuide(compareReviews(base, { ...base, revision: "b".repeat(40) }, modified("app/page.ts")))
-	assert.match(guide, /No architectural changes to review\. 1 changed file, 1 analyzed\./)
-	assert.doesNotMatch(guide, /####|<details>/)
+	assert.match(guide, /^### Review guide\n\nNo wider impact found in static imports\.\n\n<sub>/)
+	assert.doesNotMatch(guide, /<details>/)
+})
+
+test("a pull request without analyzed files does not claim that its impact was checked", () => {
+	const base = snapshot("a".repeat(40), files, [])
+	const guide = renderReviewGuide(compareReviews(base, { ...base, revision: "b".repeat(40) }, modified("schema.sql")))
+	assert.match(guide, /changes no files that Preen analyzes/)
+	assert.doesNotMatch(guide, /No wider impact/)
+})
+
+test("a loosened rule is reported even when no source file changed", () => {
+	const violation: Diagnostic = { ruleId: "independent-modules/import-not-allowed", severity: "error", message: "import is not allowed", filePath: "app/page.ts" }
+	const original = { ...snapshot("a".repeat(40), files, [], [violation]), policies: [{ slice: "app", digest: "strict" }] }
+	const loosePolicy = { ...original.policy!, fingerprint: "loose" }
+	const baseline = { ...original, policy: loosePolicy, policies: [{ slice: "app", digest: "loose" }], diagnostics: [] }
+	const current = { ...baseline, revision: "b".repeat(40) }
+	const guide = renderReviewGuide(compare({ original, baseline, current, changes: modified("app/preen.config.ts") }))
+	assert.match(guide, /\*\*Architecture rules changed\*\* for 1 package: `app`\. Without a code fix: 1 violation no longer reported\./)
+	assert.doesNotMatch(guide, /changes no files/)
 })
 
 test("file names cannot inject markup and long lists stay within GitHub's comment limit", () => {
