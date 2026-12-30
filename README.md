@@ -372,6 +372,12 @@ preferred over type-only; indirect counts never join paths across revisions. Dyn
 imports, SQL, external modules and unresolved aliases may be missing. Import counts
 are not behavioral evidence. New cycle groups contain at least one new runtime edge.
 
+Add `--comment guide.md --pull-request-url https://github.com/owner/repo/pull/1` to save
+a guide for reviewers, ready to post as a pull request comment. It ranks the changed files
+to read first: new problems, then first dependencies between packages, then files with
+many consumers the PR does not touch. Package dependencies ignore imports from tests.
+Without the URL, files are not linked. Post it from a job that does not run project code.
+
 By default results are advisory. Opt in with `--fail-on new-errors,new-cycles,new-unresolved-imports,lost-coverage`
 or any subset. Exit 1 indicates a requested gate failed; exit 2 means analysis failed.
 ### Review API

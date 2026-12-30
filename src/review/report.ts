@@ -1,10 +1,8 @@
 import type { ReviewReport } from "./compare.js"
+import { label } from "./label.js"
 import { reviewSettingsSchema, type ReviewSettings } from "../workspace/workspace-schema.js"
 
 export { compareReviews, type ReviewReport } from "./compare.js"
-
-const label = (value: string): string =>
-	"`" + value.replace(/[\x00-\x1f\x7f`\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, 220) + "`"
 
 export const renderReview = (report: ReviewReport, options: {
 	format?: "markdown" | "text" | "json"

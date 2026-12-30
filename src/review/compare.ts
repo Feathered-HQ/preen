@@ -1,6 +1,7 @@
 import type { ReviewChange } from "./changes.js"
 import { compareDiagnostics, type ReviewSnapshot } from "./baseline.js"
 import { analyzeImpact } from "./impact.js"
+import { comparePackageDependencies } from "./package-dependencies.js"
 import type { DependencyGraph } from "../graph/graph-types.js"
 
 const policyInput = /(?:^|\/)(?:preen\.(?:workspace|config)\.[cm]?[jt]s|package\.json|tsconfig(?:\.[^/]+)?\.json)$/
@@ -97,6 +98,7 @@ export const compare = ({ original, baseline, current, changes }: Comparison) =>
 			...edges,
 			newlyObserved: observed.added,
 			noLongerObserved: observed.removed,
+			packages: comparePackageDependencies(baseline.graph, current.graph, edges, renamed),
 			counts: impact.dependencies,
 			policyCounts: policy?.dependencies ?? [],
 			cycles: { introduced: impact.newCycles, resolved: reverse.newCycles, newlyObserved: policy?.newCycles ?? [] },

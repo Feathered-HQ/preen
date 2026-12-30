@@ -41,6 +41,8 @@ type CliFlags = {
 	maxWarnings?: number
 	output?: string
 	summary?: string
+	comment?: string
+	pullRequestUrl?: string
 	snapshot?: string
 	base?: string
 	baseSource?: string
@@ -85,6 +87,8 @@ Options:
   --head <path|ref>     head snapshot or cached review revision (default: live source)
   --base-source <dir>   clean merge-base checkout for replaying changed review rules
   --summary <path>      also save bounded review Markdown alongside JSON
+  --comment <path>      also save a review guide for a pull request comment
+  --pull-request-url <url>  link files in the guide to this GitHub pull request
   --fail-on <list>      new-cycles,new-unresolved-imports; review also: new-errors,lost-coverage
   --scope <value>       all, slice:<id>, or path:<directory> (default: all)
   --granularity <value> file or slice (default: slice)
@@ -137,6 +141,8 @@ const parseCliFlags = (
 			"max-warnings": { type: "string" },
 			output: { type: "string" },
 			summary: { type: "string" },
+			comment: { type: "string" },
+			"pull-request-url": { type: "string" },
 			snapshot: { type: "string" },
 			base: { type: "string" },
 			"base-source": { type: "string" },
@@ -170,6 +176,8 @@ const parseCliFlags = (
 	}
 	if (typeof values.output === "string") flags.output = values.output
 	if (typeof values.summary === "string") flags.summary = values.summary
+	if (typeof values.comment === "string") flags.comment = values.comment
+	if (typeof values["pull-request-url"] === "string") flags.pullRequestUrl = values["pull-request-url"]
 	if (typeof values.snapshot === "string") flags.snapshot = values.snapshot
 	if (typeof values.base === "string") flags.base = values.base
 	if (typeof values["base-source"] === "string") flags.baseSource = values["base-source"]

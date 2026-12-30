@@ -51,7 +51,7 @@ const comparePaths = (left: string, right: string): number =>
 const unresolvedKey = (item: UnresolvedImport): string =>
 	`${item.from}\0${item.specifier}`
 
-const isTestPath = (filePath: string): boolean => {
+export const isTestPath = (filePath: string): boolean => {
 	const fileName = filePath.slice(filePath.lastIndexOf("/") + 1)
 	if (/\.(?:test|spec)\.[^/]+$/.test(fileName)) return true
 	return filePath

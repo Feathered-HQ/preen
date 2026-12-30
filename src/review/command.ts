@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
+import { renderReviewGuide } from "./guide.js"
 import { renderReview, reviewFailed } from "./report.js"
 import { cleanSnapshot, review } from "./review.js"
 
@@ -10,6 +11,8 @@ type Options = {
 	format?: string
 	output?: string
 	summary?: string
+	comment?: string
+	pullRequestUrl?: string
 	failOn?: string
 	json?: boolean
 }
@@ -36,6 +39,7 @@ export const runReview = async (
 	const failed = reviewFailed(report, options.failOn)
 	const result = renderReview(report, { format })
 	if (options.summary) save(options.summary, renderReview(report))
+	if (options.comment) save(options.comment, renderReviewGuide(report, { pullRequestUrl: options.pullRequestUrl }))
 	if (options.output) save(options.output, result)
 	else process.stdout.write(result + "\n")
 	return failed ? 1 : 0
